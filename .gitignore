@@ -1,0 +1,21 @@
+# Maven 构建产物
+target/
+*.class
+
+# 密钥：只提交 .env.example，绝不提交真实 .env
+.env
+*.pem
+*.key
+
+# 运行日志（dev profile 的邮件 stub 会写这里）
+*.log
+logs/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# 测试与临时输出（不删 .workbuddy）
+tmp/

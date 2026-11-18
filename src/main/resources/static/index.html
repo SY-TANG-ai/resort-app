@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>resort-app · 空壳端点清单</title>
+</head>
+<body>
+<h1>resort-app 空壳已启动</h1>
+<p>这不是系统页面，只是用来确认服务起来的占位页。全部约定见 <code>api-contract.md</code> v1.0.0。</p>
+<p>GET 类可以直接点开看 JSON；POST / PATCH 请用 Postman 或页面按钮（地址栏敲不出来）。<br>
+集合端点可加 <code>?empty=true</code> 看 S2；任意端点可加 <code>?fail=AMOUNT_MISMATCH</code> 看 S3。</p>
+
+<h2>GET（可直接点）</h2>
+<ul>
+  <li>C-06 <a href="/api/members/1/quote">/api/members/1/quote</a></li>
+  <li>C-07 <a href="/api/rooms/search">/api/rooms/search</a> · <a href="/api/rooms/search?empty=true">empty=true</a></li>
+  <li>C-10 <a href="/api/bookings/R20261118001">/api/bookings/R20261118001</a></li>
+  <li>C-12 <a href="/api/admin/bookings">/api/admin/bookings</a> · <a href="/api/admin/bookings?empty=true">empty=true</a></li>
+  <li>C-15 <a href="/api/payments/1/query">/api/payments/1/query</a></li>
+</ul>
+
+<h2>POST / PATCH（用 Postman，请求体可以为空）</h2>
+<ul>
+  <li>C-01 POST /api/members/register</li>
+  <li>C-02 POST /api/members/login</li>
+  <li>C-03 POST /api/members/password-reset</li>
+  <li>C-04 POST /api/members/1/membership</li>
+  <li>C-05 POST /api/members/1/renew</li>
+  <li>C-08 PATCH /api/rooms/1/availability</li>
+  <li>C-09 POST /api/bookings</li>
+  <li>C-11 POST /api/bookings/R20261118001/cancel</li>
+  <li>C-13 PATCH /api/bookings/R20261118001/status</li>
+  <li>C-14 POST /api/payments</li>
+  <li>C-16 POST /api/bookings/R20261118001/refund</li>
+  <li>C-17 POST /api/reminders/run</li>
+  <li>C-18 POST /api/pms/records</li>
+</ul>
+
+<p><small>空壳不接数据库、不接沙箱、不发邮件。所有返回都是 <code>StubFixtures</code> 里的占位数据。</small></p>
+</body>
+</html>

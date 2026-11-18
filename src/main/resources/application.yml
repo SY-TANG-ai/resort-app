@@ -1,0 +1,12 @@
+# 通用配置：dev / cloud 共用
+# 恒三字段 envelope 依赖 null 字段也被序列化输出，故显式写 always。
+spring:
+  application:
+    name: resort-app
+  profiles:
+    active: dev
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: 8080

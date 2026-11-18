@@ -1,0 +1,12 @@
+# dev：本机开发 + 演示当天备用链路
+# 空壳阶段所有实现都是 Stub，两个 profile 行为相同；P1 按 profile 注入真实实现。
+# 自定义 resort.* 属性不会被 Spring 自动配置消费，不引入 DataSource，因此空值也能启动。
+resort:
+  profile: dev
+  payment:
+    mode: stub
+    callback-enabled: false   # dev 没有公网回调，支付结果一律主动查询
+  mail:
+    mode: log                 # 邮件写日志，不消耗 DirectMail 配额
+  datasource:
+    mode: h2-local            # P1 才启用，见 sql/schema.sql

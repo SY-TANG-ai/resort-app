@@ -1,0 +1,23 @@
+# cloud：腾讯云 ECS 演示环境（Management 域负责部署）
+# 所有密钥走环境变量，占位符带空默认值，空壳阶段没有密钥也能启动。
+resort:
+  profile: cloud
+  payment:
+    mode: alipay-sandbox
+    gateway: https://openapi-sandbox.dl.alipaydev.com/gateway.do
+    # 生产网关是 openapi.alipay.com/gateway.do，两者不要混用；RSA2 强制。
+    app-id: ${ALIPAY_APP_ID:}
+    private-key: ${ALIPAY_PRIVATE_KEY:}
+    public-key: ${ALIPAY_PUBLIC_KEY:}
+    callback-enabled: true    # 回调只触发主动查询，不写订单状态
+  mail:
+    mode: directmail
+    access-key-id: ${DIRECTMAIL_ACCESS_KEY_ID:}
+    access-secret: ${DIRECTMAIL_ACCESS_SECRET:}
+    from: ${DIRECTMAIL_FROM:}
+    # 2000 封是终身配额（限 200/天），重试循环必须加硬上限。
+  datasource:
+    mode: mysql-on-ecs
+    url: ${DB_URL:}
+    username: ${DB_USER:}
+    password: ${DB_PASSWORD:}
