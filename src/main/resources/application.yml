@@ -7,6 +7,13 @@ spring:
     active: dev
   jackson:
     default-property-inclusion: always
+    time-zone: Asia/Shanghai
 
 server:
   port: 8080
+
+# 管理员账号（C-19）。课程项目只设一个员工账号；演示前用环境变量 STAFF_PASSWORD 换掉默认密码。
+resort:
+  staff:
+    username: ${STAFF_USERNAME:admin}
+    password: ${STAFF_PASSWORD:Admin@123}

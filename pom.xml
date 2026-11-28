@@ -20,7 +20,7 @@
   <artifactId>resort-app</artifactId>
   <version>1.0.0</version>
   <name>resort-app</name>
-  <description>Holiday Resort Booking System - contract stub baseline</description>
+  <description>Holiday Resort Booking System - stub baseline v2</description>
 
   <properties>
     <java.version>17</java.version>
@@ -37,6 +37,12 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- JDK 自带的 HttpURLConnection 不支持 PATCH，TestRestTemplate 需要它才能测 PATCH 端点 -->
+    <dependency>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -44,6 +50,26 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <!-- 代码覆盖率：mvn test 后打开 target/site/jacoco/index.html（Stage 3 测试报告 §6.1 要用） -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>0.8.12</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>test</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

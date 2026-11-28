@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS room (
 CREATE TABLE IF NOT EXISTS room_availability (
   room_id    INT NOT NULL,
   stay_date  DATE NOT NULL,
-  status     VARCHAR(20) NOT NULL,           -- AVAILABLE / OCCUPIED / BLOCKED
+  status     VARCHAR(20) NOT NULL,           -- AVAILABLE / BLOCKED（被订走看 booking_night）
   price      INT NOT NULL,                   -- 单位：元
   PRIMARY KEY (room_id, stay_date),
   FOREIGN KEY (room_id) REFERENCES room(room_id)
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS guest (
 
 CREATE TABLE IF NOT EXISTS member (
   guest_id          INT PRIMARY KEY,
-  email             VARCHAR(120) NOT NULL UNIQUE,
+  email             VARCHAR(120) NOT NULL UNIQUE,   -- 登录账号；guest.email 是联系邮箱，注册时两处写同一个值
   password_hash     VARCHAR(120) NOT NULL,   -- BCrypt，绝不出现在响应里
   failed_logins     INT NOT NULL DEFAULT 0,
   membership_status VARCHAR(20) NOT NULL,    -- ACTIVE / EXPIRED / NONE
@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS booking (
   special_requests  VARCHAR(500),
   total             INT NOT NULL,             -- 单位：元
   status            VARCHAR(20) NOT NULL,    -- RESERVED / CHECKED_IN / CHECKED_OUT / CANCELLED
+  created_at        TIMESTAMP NOT NULL,      -- 下单时间，15 分钟未付自动取消要用
   FOREIGN KEY (guest_id) REFERENCES guest(guest_id)
 );
 
@@ -78,7 +79,7 @@ CREATE TABLE IF NOT EXISTS payment (
   booking_id      INT,
   member_id       INT,
   amount          INT NOT NULL,              -- 单位：元
-  payment_method  VARCHAR(20) NOT NULL,     -- ALIPAY / WECHAT
+  payment_method  VARCHAR(20) NOT NULL,     -- 只允许 Alipay
   is_processed    INT NOT NULL DEFAULT 0,
   FOREIGN KEY (booking_id) REFERENCES booking(booking_id),
   FOREIGN KEY (member_id) REFERENCES member(guest_id),
@@ -97,11 +98,11 @@ CREATE TABLE IF NOT EXISTS refund (
   FOREIGN KEY (payment_id) REFERENCES payment(payment_id)
 );
 
--- 入住前 1 天一次；去重靠「同一 booking 是否已有 reminder 记录」。
+-- 入住前 1 天一次；发信时才插入记录。已有 SENT 记录就不再发，FAILED 最多共试 3 次。
 CREATE TABLE IF NOT EXISTS reminder (
   reminder_id       INT PRIMARY KEY,
   booking_id        INT NOT NULL,
   send_date         DATE NOT NULL,
-  delivery_status   VARCHAR(20) NOT NULL,   -- PENDING / SENT / FAILED
+  delivery_status   VARCHAR(20) NOT NULL,   -- SENT / FAILED（发信时才插入）
   FOREIGN KEY (booking_id) REFERENCES booking(booking_id)
 );

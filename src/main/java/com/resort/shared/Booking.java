@@ -18,11 +18,12 @@ public class Booking {
     private String specialRequests;
     private int total;
     private String status;
+    private String createdAt;   // yyyy-MM-dd'T'HH:mm:ss，15 分钟未付自动取消用
 
     public Booking() {
     }
 
-    public Booking(int bookingId, String bookingNumber, int guestId, String roomType, String checkIn, String checkOut, int roomCount, String source, String specialRequests, int total, String status) {
+    public Booking(int bookingId, String bookingNumber, int guestId, String roomType, String checkIn, String checkOut, int roomCount, String source, String specialRequests, int total, String status, String createdAt) {
         this.bookingId = bookingId;
         this.bookingNumber = bookingNumber;
         this.guestId = guestId;
@@ -34,6 +35,7 @@ public class Booking {
         this.specialRequests = specialRequests;
         this.total = total;
         this.status = status;
+        this.createdAt = createdAt;
     }
 
     public int getBookingId() {
@@ -124,4 +126,11 @@ public class Booking {
         this.status = status;
     }
 
+    public String getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(String createdAt) {
+        this.createdAt = createdAt;
+    }
 }

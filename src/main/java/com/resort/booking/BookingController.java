@@ -1,8 +1,9 @@
 package com.resort.booking;
 
 import com.resort.shared.ApiResponse;
+import com.resort.web.SessionGuard;
 import com.resort.web.StubGate;
-import com.resort.booking.ReminderService;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -17,8 +18,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 端点路径与方法名由 api-contract.md §4 表派生，一条注解 = 表里一行。
+ * 端点路径与方法名由 api-contract.md §4 表派生，一条注解 = 表里一行；请求字段见契约 §4.1。
  * 类上故意不写 @RequestMapping，方便对照契约肉眼核对。
+ * 客人不用登录：查单 / 取消要同时给订单号和证件号。C-12 / C-13 / C-16 仅管理员。
  */
 @RestController
 public class BookingController {
@@ -35,58 +37,55 @@ public class BookingController {
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @RequestBody(required = false) Map<String, Object> body) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = bookingService.createBooking(request);
-        return ApiResponse.ok(data);
+        return ApiResponse.ok(bookingService.createBooking(body));
     }
 
-    /** C-10 · GET /api/bookings/{no} */
+    /** C-10 · GET /api/bookings/{no}?identityNumber= — 订单号 + 证件号同时对上才返回 */
     @GetMapping("/api/bookings/{no}")
     public ApiResponse<Object> getBooking(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @PathVariable("no") String no) {
+            @PathVariable("no") String no,
+            @RequestParam("identityNumber") String identityNumber) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = new HashMap<String, Object>();
-        Object data = bookingService.getBooking(request);
-        return ApiResponse.ok(data);
+        return ApiResponse.ok(bookingService.getBooking(no, identityNumber));
     }
 
-    /** C-11 · POST /api/bookings/{no}/cancel */
+    /** C-11 · POST /api/bookings/{no}/cancel — body 里带 identityNumber */
     @PostMapping("/api/bookings/{no}/cancel")
     public ApiResponse<Object> cancel(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @PathVariable("no") String no,
             @RequestBody(required = false) Map<String, Object> body) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = bookingService.cancel(request);
-        return ApiResponse.ok(data);
+        Object identityNumber = body == null ? null : body.get("identityNumber");
+        return ApiResponse.ok(bookingService.cancel(no, identityNumber == null ? "" : identityNumber.toString()));
     }
 
-    /** C-12 · GET /api/admin/bookings */
+    /** C-12 · GET /api/admin/bookings — 仅管理员 */
     @GetMapping("/api/admin/bookings")
     public ApiResponse<Object> listBookings(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @RequestParam(name = "empty", required = false, defaultValue = "false") boolean empty) {
+            @RequestParam(name = "empty", required = false, defaultValue = "false") boolean empty,
+            HttpSession session) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = new HashMap<String, Object>();
-        Object data = bookingService.listBookings(request);
+        SessionGuard.requireStaff(session);
+        Object data = bookingService.listBookings(new HashMap<String, Object>());
         if (empty) {
-            data = Collections.emptyList();   // S2：查不到房是正常结果，不是错误
+            data = Collections.emptyList();   // S2：没有订单是正常结果，不是错误
         }
         return ApiResponse.ok(data);
     }
 
-    /** C-13 · PATCH /api/bookings/{no}/status */
+    /** C-13 · PATCH /api/bookings/{no}/status — 仅管理员 */
     @PatchMapping("/api/bookings/{no}/status")
     public ApiResponse<Object> updateStatus(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @PathVariable("no") String no,
-            @RequestBody(required = false) Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpSession session) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = bookingService.updateStatus(request);
-        return ApiResponse.ok(data);
+        SessionGuard.requireStaff(session);
+        return ApiResponse.ok(bookingService.updateStatus(body));
     }
 
     /** C-14 · POST /api/payments */
@@ -95,9 +94,7 @@ public class BookingController {
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @RequestBody(required = false) Map<String, Object> body) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = bookingService.confirmPayment(request);
-        return ApiResponse.ok(data);
+        return ApiResponse.ok(bookingService.confirmPayment(body));
     }
 
     /** C-15 · GET /api/payments/{id}/query */
@@ -106,32 +103,27 @@ public class BookingController {
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @PathVariable("id") int id) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = new HashMap<String, Object>();
-        Object data = bookingService.queryPayment(request);
-        return ApiResponse.ok(data);
+        return ApiResponse.ok(bookingService.queryPayment(id));
     }
 
-    /** C-16 · POST /api/bookings/{no}/refund */
+    /** C-16 · POST /api/bookings/{no}/refund — 仅管理员 */
     @PostMapping("/api/bookings/{no}/refund")
     public ApiResponse<Object> issueRefund(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @PathVariable("no") String no,
-            @RequestBody(required = false) Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpSession session) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = bookingService.issueRefund(request);
-        return ApiResponse.ok(data);
+        SessionGuard.requireStaff(session);
+        return ApiResponse.ok(bookingService.issueRefund(body));
     }
 
-    /** C-17 · POST /api/reminders/run */
+    /** C-17 · POST /api/reminders/run — 演示按钮，正式流程靠每日定时任务 */
     @PostMapping("/api/reminders/run")
     public ApiResponse<Object> runReminders(
             @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
             @RequestBody(required = false) Map<String, Object> body) {
         StubGate.failIfRequested(fail);
-        Map<String, Object> request = body;
-        Object data = reminderService.sendDailyReminders(request);
-        return ApiResponse.ok(data);
+        return ApiResponse.ok(reminderService.sendDailyReminders(body));
     }
-
 }

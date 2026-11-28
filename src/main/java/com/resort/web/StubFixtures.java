@@ -8,7 +8,6 @@ import java.util.Map;
 /**
  * 全部占位 JSON，由 api-contract.md §5 的 18 份 S1 样例逐字派生。
  * 空壳阶段所有 Service / Stub 都从这里取数据；P1 换成真实查询结果后删掉本类。
- * tools/verify_contract.py 会独立比对契约 JSON 的 key 与这里的 row(...) key。
  */
 public final class StubFixtures {
 
@@ -20,15 +19,13 @@ public final class StubFixtures {
             case "C-01":
                 return row("memberId", 1, "email", "rose@example.com");
             case "C-02":
-                return row("sessionId", "s-8f21", "isMember", true);
+                return row("memberId", 1, "isMember", true, "resetOffered", false);
             case "C-03":
                 return row("email", "rose@example.com", "sent", true);
             case "C-04":
                 return row("memberId", 1, "expiryDate", "2027-11-18", "active", true, "amount", 99);
             case "C-05":
                 return row("memberId", 1, "expiryDate", "2027-12-18", "active", true, "amount", 99);
-            case "C-06":
-                return row("roomType", "Deluxe", "standardPrice", 800, "memberPrice", 720, "discountRate", 0.9);
             case "C-07":
                 return Collections.singletonList(row("roomType", "Deluxe", "price", 800, "memberPrice", 720, "available", 3));
             case "C-08":
@@ -53,6 +50,8 @@ public final class StubFixtures {
                 return row("sent", 1, "date", "2026-11-30");
             case "C-18":
                 return row("recordType", "ROOM_CHANGE", "synced", true);
+            case "C-19":
+                return row("staffName", "admin", "role", "STAFF");
             default:
                 throw new IllegalArgumentException("unknown contract id: " + id);
         }

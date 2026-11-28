@@ -19,20 +19,21 @@ public class MemberService {
     }
 
     /** C-02 · POST /api/members/login → MemberService.login */
-    public Object login(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
-        return StubFixtures.payload("C-02");
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> login(Map<String, Object> request) {
+        // TODO(P1): BCrypt 比对；错一次 failed_logins + 1，第 5 次起返回里 resetOffered=true；成功清零
+        return (Map<String, Object>) StubFixtures.payload("C-02");
     }
 
     /** C-03 · POST /api/members/password-reset → MemberService.requestPasswordReset */
     public Object resetPassword(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
+        // TODO(P1): 生成 8 位临时密码，BCrypt 后存库、failed_logins 清零，经 MailSender 发给会员
         return StubFixtures.payload("C-03");
     }
 
     /** C-04 · POST /api/members/{id}/membership → MemberService.buyMembership */
     public Object buyMembership(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
+        // TODO(P1): PaymentCheck.verify(id, AmountDue.MEMBERSHIP_BOOKING_ID, amount, method)，通过后写 payment（member_id）
         return StubFixtures.payload("C-04");
     }
 
@@ -40,12 +41,6 @@ public class MemberService {
     public Object renew(Map<String, Object> request) {
         // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
         return StubFixtures.payload("C-05");
-    }
-
-    /** C-06 · GET /api/members/{id}/quote → PriceCalculator.quote */
-    public Object quote(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
-        return StubFixtures.payload("C-06");
     }
 
 }
