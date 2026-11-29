@@ -19,7 +19,7 @@
 | 11-29 15:40 | 收到组长三份 instruction 与分工指南，逐条比对 | 发现 10 项结构性缺口 |
 | 11-29 下午 | 按指南改造：DTO、Repository 归位、支付链、测试分层、前端模块 | **134 绿**，见第四节 |
 | 11-29 傍晚 | 组内追加需求：会员改为 30/365 双档位（开通与续费都支持） | 契约升 v2.3.0，**139 绿** |
-| 11-29 晚 | 提前落地 Alipay adapter（不接真实沙箱） | 新增 13 条本地 mock 测试，**152 绿** |
+| 11-29 晚 | 提前落地 Alipay adapter（不接真实沙箱） | 新增 13 条本地 mock 测试，**155 绿** |
 
 ---
 
@@ -76,11 +76,11 @@
 全仓 `mvn test`：
 
 ```
-Tests run: 152, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 155, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-成员 1 名下新增 **56 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
+成员 1 名下新增 **59 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
 
 | 层次 | 测试类 | 数量 | 技术手段 |
 |---|---|---|---|
@@ -89,6 +89,7 @@ BUILD SUCCESS
 | Component | `MemberControllerTest` | 9 | `@WebMvcTest` + `MockMvc` + 同一 `MockHttpSession` |
 | Component | `MemberRepositoryTest` | 8 | `@JdbcTest` + `@Sql` + H2(MySQL mode) |
 | Component | `AlipayPaymentGatewayTest` | 13 | JDK `HttpServer` 本地 mock 网关，不访问真实沙箱 |
+| Component | `PaymentGatewayProfileTest` | 3 | `ApplicationContextRunner` 验证 dev/test/cloud 三个 profile 的 bean 选择 |
 
 另有归属成员 1 的既有用例 **23 个**（`PriceCalculatorTest` 7、`PaymentTest` 10、`PaymentCheckTest` 6），
 以及合同测试中的 NFR-03 断言 1 条。
@@ -110,8 +111,8 @@ BUILD SUCCESS
 
 | 检查 | 方法 | 结果 |
 |---|---|---|
-| 干净重建 | `mvn clean test` | 152 绿 |
-| 用例间隐性依赖 | `mvn test -Dsurefire.runOrder=random` | 152 绿，说明没有依赖执行顺序的用例 |
+| 干净重建 | `mvn clean test` | 155 绿 |
+| 用例间隐性依赖 | `mvn test -Dsurefire.runOrder=random` | 155 绿，说明没有依赖执行顺序的用例 |
 | 接口端到端 | 起服务打真实 HTTP，13 项 | 全部符合契约（见下表） |
 | 跨域数据一致性 | 我们写的会员费 payment 行，用成员 2 的 `GET /api/payments/{id}/query` 读 | payment 2/3 均返回 `processed=true, amount=99` |
 | 后门残留 | 全仓搜 `StubFixtures` / `StubGate` | member 包**零引用**（只剩注释）；其余引用都在 booking/admin/room 等他人文件 |
