@@ -6,12 +6,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +39,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class MemberControllerTest {
 
     private static final String MEMBER_STATUS_KEY = "memberStatus";
+
+    /**
+     * 给 Controller 注入固定 Clock（与 MemberServiceTest 用同一个时刻）。
+     * @WebMvcTest 不会加载 booking 包里的 resortClock，所以这里自己提供一个。
+     */
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        Clock memberTestClock() {
+            return Clock.fixed(Instant.parse("2026-11-29T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
+        }
+    }
 
     @Autowired
     private MockMvc mvc;

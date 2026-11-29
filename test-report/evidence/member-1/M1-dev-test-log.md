@@ -34,6 +34,7 @@
 | **DEF-05** | 低 | 跑 `mvn test` 会重写 `test-report/evidence/member-2/TC-DS-PERF-OPS-*.csv`，`git status` 出现假改动 | 提交时发现多出一个被修改文件 | 还原并不纳入提交；**隐患未根治**，建议成员 2 让测试写 `target/` | 已规避 |
 | **DEF-06** | 中 | 用 PowerShell `Set-Content -Encoding UTF8` 改写 `.java` 会写入 BOM，javac 报「非法字符 '\ufeff'」 | 改造后首次编译失败 | 改用无 BOM 写入 | PASS |
 | **DEF-07** | 低 | `MemberTest` 里断言第 6 次失败返回 5（应为 6） | 测试红 | 修正期望值 | PASS |
+| **DEF-08** | 中 | `MemberController` 用真实时钟 `LocalDate.now()` 判断响应里的 `active`，而 `MemberService` 用注入的 `Clock` → 一旦注入固定时钟，**响应说「有效」而 Service 按「过期」处理**，两边打架 | 按指南做静态扫描（找 `LocalDate.now()` 直接调用）时发现 | Controller 也注入同一个 `Clock`；`@WebMvcTest` 里用 `@TestConfiguration` 提供固定时钟 | PASS |
 
 环境类问题（非代码缺陷，但影响可复现性）：
 
@@ -97,6 +98,41 @@ BUILD SUCCESS
 | `MemberController` | 90%+ |
 
 > 报告里请按域报，不要报全局数字（全局包含尚未实现的 admin/reminder 域）。
+
+### 4.1 提交后的全局复验（2026-11-29 16:00）
+
+| 检查 | 方法 | 结果 |
+|---|---|---|
+| 干净重建 | `mvn clean test` | 134 绿 |
+| 用例间隐性依赖 | `mvn test -Dsurefire.runOrder=random` | 134 绿，说明没有依赖执行顺序的用例 |
+| 接口端到端 | 起服务打真实 HTTP，13 项 | 全部符合契约（见下表） |
+| 跨域数据一致性 | 我们写的会员费 payment 行，用成员 2 的 `GET /api/payments/{id}/query` 读 | payment 2/3 均返回 `processed=true, amount=99` |
+| 后门残留 | 全仓搜 `StubFixtures` / `StubGate` | member 包**零引用**（只剩注释）；其余引用都在 booking/admin/room 等他人文件 |
+| 编译/静态问题 | 搜 `System.out`、`printStackTrace`、`TODO` | member 包内均为 0 |
+
+端到端实测（节选）：
+
+```
+01 登录 rose            {"memberId":1,"isMember":true,"resetOffered":false}
+02 购买会员             {"memberId":1,"expiryDate":"2027-11-29","active":true,"amount":99}
+03 续费                 {"memberId":1,"expiryDate":"2027-12-29","active":true,"amount":99}
+04 新会话再看           {"isMember":true}                    ← 证明已落库
+05 未登录购买           NOT_LOGGED_IN
+06 买别人的账号         NOT_LOGGED_IN
+07 注册                 {"memberId":3,"email":"e2e-test@example.com"}
+08 重复注册（大写）     DUPLICATE_EMAIL
+09 短密码               HTTP 400 + VALIDATION_ERROR「密码至少 8 位」
+10 Wechat               INVALID_PAYMENT_METHOD（不是 400，说明白名单判断放在 Q6 而不是 DTO）
+11 金额 100             AMOUNT_MISMATCH「应付金额 99.0 元」
+12 重置密码             {"email":"...","sent":true}
+13 未注册邮箱重置       MEMBER_NOT_FOUND
+14 连错 5 次            第 5 次消息含「已连续失败 5 次，可发送重置邮件」
+15 随后正确登录         {"isMember":false,"resetOffered":true}
+```
+
+> 第 10 项是本次改造的一个设计取舍：`MemberDtos` 里**没有**用 `@Pattern("Alipay")`，
+> 因为那会把 Wechat 变成 400 `VALIDATION_ERROR`，而契约 §4 规定 C-04/C-05 的失败码是
+> `INVALID_PAYMENT_METHOD`。判断放在 `PaymentCheck` 里，与成员 2 的 C-14 处理一致。
 
 ---
 

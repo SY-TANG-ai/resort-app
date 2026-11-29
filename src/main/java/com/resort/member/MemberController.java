@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,9 +32,16 @@ public class MemberController {
     private static final String SESSION_MEMBER_EXPIRY = "memberExpiry";
 
     private final MemberService memberService;
+    /**
+     * 与 Service 用同一个 Clock 判断「是否仍在有效期内」。
+     * 若这里直接调 LocalDate.now()，一旦注入固定 Clock（测试、演示），
+     * 响应里的 active 会和 Service 的判断打架（DEF-08）。
+     */
+    private final Clock clock;
 
-    public MemberController(MemberService memberService) {
+    public MemberController(MemberService memberService, Clock clock) {
         this.memberService = memberService;
+        this.clock = clock;
     }
 
     /** C-01 · POST /api/members/register */
@@ -98,11 +106,11 @@ public class MemberController {
     }
 
     /** C-04 / C-05 共用的成功响应：memberId, expiryDate, active, amount */
-    private static Map<String, Object> membershipRow(Member member, double amount) {
+    private Map<String, Object> membershipRow(Member member, double amount) {
         return row(
                 "memberId", member.getGuestId(),
                 "expiryDate", member.getExpiryDate() == null ? null : member.getExpiryDate().toString(),
-                "active", member.isActiveOn(LocalDate.now()),
+                "active", member.isActiveOn(LocalDate.now(clock)),
                 "amount", (int) Math.round(amount));
     }
 
