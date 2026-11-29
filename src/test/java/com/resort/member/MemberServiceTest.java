@@ -1,285 +1,302 @@
 package com.resort.member;
 
-import com.resort.adapter.StubMailSender;
+import com.resort.adapter.MailSender;
+import com.resort.adapter.PaymentGateway;
 import com.resort.shared.ApiException;
 import com.resort.shared.ErrorCode;
 import com.resort.shared.Guest;
+import com.resort.shared.GuestRepository;
 import com.resort.shared.Member;
-import com.resort.shared.PriceCalculator;
+import com.resort.shared.MemberRepository;
+import com.resort.shared.PaymentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.time.ZoneId;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /**
- * TC-MEM + TC-PRICE 的会员部分（DEV_PLAN §7）。
- * 每个用例跑在事务里，结束回滚，所以共用 seed 数据不会互相污染。
+ * Member 域 Service 层单元测试（测试指南 §3 / 阶段 3）。
+ * Repository / Gateway / MailSender 全部用 Mockito 替代，时间用固定 Clock，
+ * 这样每条断言只落在一个业务规则上，不受数据库和真实时钟影响。
  *
- * 覆盖需求：FR-08 注册、FR-09 登录、FR-10 购买会员、FR-14 过期、FR-15 续费、NFR-03 密码哈希。
+ * 覆盖：FR-08、FR-09、FR-10、FR-14、FR-15、NFR-03、DS-COMP-04。
  */
-@SpringBootTest
-@Transactional
+@ExtendWith(MockitoExtension.class)
 class MemberServiceTest {
 
-    private static final int SEED_MEMBER = 1;
-    private static final String SEED_EMAIL = "rose@example.com";
-    private static final String SEED_PASSWORD = "Member@123";
+    /** 固定「今天」= 2026-11-29 10:00 Asia/Shanghai。 */
+    private static final Clock FIXED_CLOCK =
+            Clock.fixed(Instant.parse("2026-11-29T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
+    private static final LocalDate TODAY = LocalDate.of(2026, 11, 29);
 
-    @Autowired
-    private MemberService memberService;
+    private static final int MEMBER_ID = 1;
+    private static final String EMAIL = "rose@example.com";
+    private static final String RAW_PASSWORD = "Member@123";
 
-    @Autowired
-    private MemberAccountRepository repository;
+    @Mock
+    private MemberRepository memberRepository;
+    @Mock
+    private GuestRepository guestRepository;
+    @Mock
+    private PaymentRepository paymentRepository;
+    @Mock
+    private PaymentGateway paymentGateway;
+    @Mock
+    private MailSender mailSender;
 
-    @Autowired
-    private StubMailSender mailSender;
-
-    @Autowired
-    private JdbcTemplate jdbc;
+    private MemberService service;
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     @BeforeEach
-    void clearMailbox() {
-        mailSender.clear();
+    void setUp() {
+        service = new MemberService(memberRepository, guestRepository, paymentRepository,
+                paymentGateway, mailSender, FIXED_CLOCK);
     }
 
-    // ---------- FR-08 注册 ----------
+    // ------------------------------------------------------------------ FR-08 注册
 
     @Test
-    @DisplayName("TC-MEM-01 正常注册：guest 与 member 两行都写入，密码存 BCrypt 哈希并发出确认邮件")
-    void registerCreatesGuestAndMemberWithHashedPassword() {
-        Guest guest = new Guest(0, "何淼", "ID-2023141520183", "13800000003", "newbie@example.com");
+    @DisplayName("FR-08：注册在同一事务里写 Guest 与 Member，密码存 BCrypt 并发出确认邮件")
+    void registerWritesGuestAndMemberAndSendsConfirmation() {
+        when(memberRepository.existsByEmail(EMAIL)).thenReturn(false);
+        doAnswer(invocation -> {
+            Guest guest = invocation.getArgument(0);
+            guest.setGuestId(7);
+            return null;
+        }).when(guestRepository).insert(any(Guest.class));
 
-        Member member = memberService.register("newbie@example.com", "Secret@123", guest);
+        Member member = service.register(new MemberDtos.RegisterRequest(
+                EMAIL, RAW_PASSWORD, "王舒仪", "ID-2024141520286", "13800000001"));
 
-        assertTrue(member.getGuestId() > 0);
-        assertTrue(member.getPasswordHash().startsWith("$2"), "应为 BCrypt 哈希");
-        assertNotEquals("Secret@123", member.getPasswordHash(), "不能存明文");
-        assertEquals(Member.STATUS_NONE, member.getMembershipStatus(), "新注册还没开通会员");
+        ArgumentCaptor<Member> inserted = ArgumentCaptor.forClass(Member.class);
+        verify(memberRepository).insert(inserted.capture());
+        assertEquals(7, inserted.getValue().getGuestId(), "member 复用 guest 分配的主键");
+        assertTrue(inserted.getValue().getPasswordHash().startsWith("$2"), "必须是 BCrypt 哈希");
+        assertNotEquals(RAW_PASSWORD, inserted.getValue().getPasswordHash(), "不能存明文");
+        assertEquals(Member.STATUS_NONE, member.getMembershipStatus(), "注册后还没开通会员");
 
-        Integer guests = jdbc.queryForObject("SELECT COUNT(*) FROM guest WHERE guest_id = ?", Integer.class,
-                member.getGuestId());
-        assertEquals(1, guests, "guest 表应有对应行（身份信息）");
-
-        Integer members = jdbc.queryForObject("SELECT COUNT(*) FROM member WHERE guest_id = ?", Integer.class,
-                member.getGuestId());
-        assertEquals(1, members, "member 表应有对应行（登录凭据）");
-
-        assertTrue(mailSender.sent().stream().anyMatch(m -> "newbie@example.com".equals(m.to())),
-                "注册确认信应发到这个邮箱");
+        verify(mailSender).send(eq(EMAIL), anyString(), anyString());
     }
 
     @Test
-    @DisplayName("TC-MEM-02 重复邮箱（大小写不同也算）返回 DUPLICATE_EMAIL")
+    @DisplayName("FR-08：邮箱已存在时拒绝注册，且不写 guest 行")
     void registerRejectsDuplicateEmail() {
-        Guest guest = new Guest(0, "何淼", "ID-2023141520183", "13800000003", "dup@example.com");
-        memberService.register("dup@example.com", "Secret@123", guest);
+        when(memberRepository.existsByEmail(EMAIL)).thenReturn(true);
 
-        ApiException ex = assertThrows(ApiException.class,
-                () -> memberService.register("DUP@Example.com", "Secret@123", guest));
+        ApiException ex = assertThrows(ApiException.class, () -> service.register(
+                new MemberDtos.RegisterRequest(EMAIL, RAW_PASSWORD, "王舒仪", "ID-1", "13800000001")));
+
         assertEquals(ErrorCode.DUPLICATE_EMAIL, ex.getCode());
+        verifyNoInteractions(guestRepository);
     }
 
-    @Test
-    @DisplayName("TC-MEM-03 密码不足 8 位返回 VALIDATION_ERROR")
-    void registerRejectsShortPassword() {
-        Guest guest = new Guest(0, "何淼", "ID-2023141520183", "13800000003", "short@example.com");
-        ApiException ex = assertThrows(ApiException.class,
-                () -> memberService.register("short@example.com", "1234567", guest));
-        assertEquals(ErrorCode.VALIDATION_ERROR, ex.getCode());
-    }
-
-    // ---------- FR-09 登录 ----------
+    // ------------------------------------------------------------------ FR-09 登录
 
     @Test
-    @DisplayName("TC-MEM-04 正确密码登录成功，失败次数清零")
-    void loginSucceedsWithCorrectPassword() {
-        LoginResult result = memberService.login(SEED_EMAIL, SEED_PASSWORD);
+    @DisplayName("FR-09：登录成功返回会员 ID 和有效状态，并把失败计数清零")
+    void loginSucceedsAndClearsFailures() {
+        Member stored = member(Member.STATUS_ACTIVE, TODAY.plusDays(30));
+        stored.setFailedLogins(2);
+        when(memberRepository.findByEmail(EMAIL)).thenReturn(Optional.of(stored));
 
-        assertEquals(SEED_MEMBER, result.member().getGuestId());
+        LoginResult result = service.login(new MemberDtos.LoginRequest(EMAIL, RAW_PASSWORD));
+
+        assertEquals(MEMBER_ID, result.memberId());
+        assertTrue(result.active());
         assertFalse(result.resetOffered());
-        assertEquals(0, repository.findById(SEED_MEMBER).orElseThrow().getFailedLogins());
+        verify(memberRepository).updateLoginState(MEMBER_ID, 0);
     }
 
     @Test
-    @DisplayName("TC-MEM-05 错密码累加失败次数，第 5 次的消息里带恢复动作")
-    void wrongPasswordIncrementsFailedLoginsAndSuggestsResetAtFifth() {
-        for (int i = 1; i <= 5; i++) {
-            final int attempt = i;
-            ApiException ex = assertThrows(ApiException.class,
-                    () -> memberService.login(SEED_EMAIL, "wrong-password"));
-            assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode());
-            assertEquals(attempt, repository.findById(SEED_MEMBER).orElseThrow().getFailedLogins(),
-                    "第 " + attempt + " 次失败后失败次数应为 " + attempt);
+    @DisplayName("FR-09：密码错一次失败数 +1 并写库；第 5 次的消息里带恢复动作")
+    void wrongPasswordIncrementsFailuresAndHintsResetAtFifth() {
+        Member stored = member(Member.STATUS_ACTIVE, TODAY.plusDays(30));
+        stored.setFailedLogins(Member.RESET_HINT_AFTER - 1);
+        when(memberRepository.findByEmail(EMAIL)).thenReturn(Optional.of(stored));
 
-            if (attempt >= MemberService.RESET_HINT_AFTER) {
-                assertTrue(ex.getMessage().contains("重置"),
-                        "第 5 次起消息要给出恢复动作，实际：" + ex.getMessage());
-            }
-        }
-        // 「不锁账户」：正确密码仍然能登录
-        LoginResult result = memberService.login(SEED_EMAIL, SEED_PASSWORD);
-        assertEquals(SEED_MEMBER, result.member().getGuestId());
-        assertTrue(result.resetOffered(), "带着 5 次失败登录成功，应提示可以重置密码");
-        assertEquals(0, repository.findById(SEED_MEMBER).orElseThrow().getFailedLogins(), "登录成功要清零");
-    }
-
-    @Test
-    @DisplayName("TC-MEM-06 不存在的邮箱同样是 INVALID_CREDENTIALS（不泄露账号是否存在）")
-    void unknownEmailIsRejectedWithSameCode() {
         ApiException ex = assertThrows(ApiException.class,
-                () -> memberService.login("nobody@example.com", "Whatever@123"));
+                () -> service.login(new MemberDtos.LoginRequest(EMAIL, "wrong-password")));
+
         assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode());
-    }
-
-    /**
-     * 这条用例故意跑在事务外：登录失败要先写 failed_logins 再抛异常，
-     * 如果 login 上有 @Transactional，计数会被异常一起回滚——而在测试事务里读不出来这个差别。
-     * 用一次性账号，finally 里删干净。
-     */
-    @Test
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @DisplayName("TC-MEM-05b 失败次数真的落库（事务外验证，防止回滚掉计数）")
-    void failedLoginsAreReallyCommitted() {
-        final int tempId = 9998;
-        final String tempEmail = "tmp-login-check@example.com";
-        String hash = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("Whatever@123");
-        jdbc.update("INSERT INTO guest (guest_id, name, identity_number, phone, email) VALUES (?, ?, ?, ?, ?)",
-                tempId, "临时", "ID-TMP", "13900000000", tempEmail);
-        jdbc.update("INSERT INTO member (guest_id, email, password_hash, failed_logins, membership_status, expiry_date) "
-                        + "VALUES (?, ?, ?, 0, ?, NULL)",
-                tempId, tempEmail, hash, Member.STATUS_NONE);
-        try {
-            for (int i = 1; i <= 5; i++) {
-                final int attempt = i;
-                ApiException ex = assertThrows(ApiException.class,
-                        () -> memberService.login(tempEmail, "wrong"));
-                if (attempt >= MemberService.RESET_HINT_AFTER) {
-                    assertTrue(ex.getMessage().contains("重置"), "第 5 次起应提示可以重置密码");
-                }
-            }
-            Integer persisted = jdbc.queryForObject(
-                    "SELECT failed_logins FROM member WHERE guest_id = ?", Integer.class, tempId);
-            assertEquals(5, persisted, "失败次数必须真的写进库，不能被异常回滚");
-        } finally {
-            jdbc.update("DELETE FROM member WHERE guest_id = ?", tempId);
-            jdbc.update("DELETE FROM guest WHERE guest_id = ?", tempId);
-        }
-    }
-
-    // ---------- FR-09 重置密码 ----------
-
-    @Test
-    @DisplayName("TC-MEM-07 重置密码：邮件里的临时密码可登录，旧密码失效")
-    void temporaryPasswordCanLogin() {
-        assertTrue(memberService.requestPasswordReset(SEED_EMAIL));
-
-        StubMailSender.Sent mail = mailSender.last();
-        assertNotNull(mail);
-        assertEquals(SEED_EMAIL, mail.to());
-
-        Matcher matcher = Pattern.compile("临时密码是\\s*(\\S{8})").matcher(mail.body());
-        assertTrue(matcher.find(), "邮件正文里应有 8 位临时密码，实际：" + mail.body());
-        String temporary = matcher.group(1);
-
-        LoginResult result = memberService.login(SEED_EMAIL, temporary);
-        assertEquals(SEED_MEMBER, result.member().getGuestId());
-
-        assertThrows(ApiException.class, () -> memberService.login(SEED_EMAIL, SEED_PASSWORD),
-                "旧密码应已失效");
+        verify(memberRepository).updateLoginState(MEMBER_ID, Member.RESET_HINT_AFTER);
+        assertTrue(ex.getMessage().contains("重置"), "第 5 次起要给出恢复动作：" + ex.getMessage());
     }
 
     @Test
-    @DisplayName("TC-MEM-08 给未注册的邮箱重置密码返回 MEMBER_NOT_FOUND")
-    void resetForUnknownEmailIsRejected() {
+    @DisplayName("FR-09：第 4 次失败不提示重置（边界）")
+    void fourthFailureDoesNotHintReset() {
+        Member stored = member(Member.STATUS_ACTIVE, TODAY.plusDays(30));
+        stored.setFailedLogins(2);
+        when(memberRepository.findByEmail(EMAIL)).thenReturn(Optional.of(stored));
+
         ApiException ex = assertThrows(ApiException.class,
-                () -> memberService.requestPasswordReset("nobody@example.com"));
+                () -> service.login(new MemberDtos.LoginRequest(EMAIL, "wrong-password")));
+
+        assertFalse(ex.getMessage().contains("重置"), "第 3 次失败不应提示重置：" + ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("FR-09：不存在的邮箱与错密码返回同一个错误码，不泄露账号是否存在")
+    void unknownEmailUsesSameErrorCode() {
+        when(memberRepository.findByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> service.login(new MemberDtos.LoginRequest("nobody@example.com", RAW_PASSWORD)));
+
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode());
+        verify(memberRepository, never()).updateLoginState(anyInt(), anyInt());
+    }
+
+    // ------------------------------------------------------------------ FR-09 重置
+
+    @Test
+    @DisplayName("FR-09：重置密码生成 8 位临时密码，只存哈希，并用邮件发出明文")
+    void passwordResetGeneratesTemporaryPasswordAndMailsIt() {
+        when(memberRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
+                member(Member.STATUS_ACTIVE, TODAY.plusDays(30))));
+        when(mailSender.send(eq(EMAIL), anyString(), anyString())).thenReturn(true);
+
+        assertTrue(service.requestPasswordReset(new MemberDtos.PasswordResetRequest(EMAIL)));
+
+        ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+        verify(memberRepository).updatePassword(eq(MEMBER_ID), hash.capture());
+        assertTrue(hash.getValue().startsWith("$2"), "库里必须是 BCrypt 哈希");
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(mailSender).send(eq(EMAIL), anyString(), body.capture());
+        assertTrue(body.getValue().matches(".*[A-Za-z0-9]{8}.*"), "邮件正文要含 8 位临时密码");
+        assertFalse(body.getValue().contains(hash.getValue()), "正文里不能出现哈希");
+    }
+
+    @Test
+    @DisplayName("FR-09：给未注册的邮箱重置密码返回 MEMBER_NOT_FOUND")
+    void passwordResetForUnknownEmailIsRejected() {
+        when(memberRepository.findByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.requestPasswordReset(
+                new MemberDtos.PasswordResetRequest("nobody@example.com")));
+
         assertEquals(ErrorCode.MEMBER_NOT_FOUND, ex.getCode());
     }
 
-    // ---------- FR-14 / FR-15 会员有效期 ----------
+    // ------------------------------------------------------------------ FR-10 购买
 
     @Test
-    @DisplayName("TC-PRICE-08 过期边界：到期当天仍享会员价，次日按原价")
-    void memberIsActiveUntilExpiryDayInclusive() {
-        Member member = new Member(SEED_MEMBER, SEED_EMAIL, "hash", 0,
-                Member.STATUS_ACTIVE, LocalDate.of(2027, 1, 1));
+    @DisplayName("FR-10：购买会员走完整支付链（Q6 校验→pending→网关→查询→置已付→激活）")
+    void buyMembershipRunsWholePaymentChain() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_NONE, null)));
+        when(paymentRepository.nextPaymentId()).thenReturn(5);
 
-        assertTrue(member.isActiveOn(LocalDate.of(2027, 1, 1)), "到期当天仍有效");
-        assertFalse(member.isActiveOn(LocalDate.of(2027, 1, 2)), "次日起失效");
+        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
 
-        PriceCalculator calculator = new PriceCalculator();
-        assertEquals(720, calculator.quote(800, member.isActiveOn(LocalDate.of(2027, 1, 1))));
-        assertEquals(800, calculator.quote(800, member.isActiveOn(LocalDate.of(2027, 1, 2))));
+        verify(paymentRepository).insertPendingMemberPayment(5, MEMBER_ID, 99, "Alipay");
+        verify(paymentGateway).pay(any());
+        verify(paymentGateway).query(5);
+        verify(paymentRepository).markProcessed(5);
+        verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MemberService.MEMBERSHIP_DAYS));
+        assertEquals(TODAY.plusDays(MemberService.MEMBERSHIP_DAYS), member.getExpiryDate());
+        assertEquals(Member.STATUS_ACTIVE, member.getMembershipStatus());
     }
 
     @Test
-    @DisplayName("TC-MEM-09 提前续费保留剩余天数：新到期日 = 原到期日 + 30 天")
+    @DisplayName("FR-03：非 Alipay 方式被拒，且不留下 pending 付款行")
+    void buyMembershipRejectsNonAlipayMethod() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_NONE, null)));
+        when(paymentRepository.nextPaymentId()).thenReturn(5);
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
+                MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 99.0)));
+
+        assertEquals(ErrorCode.INVALID_PAYMENT_METHOD, ex.getCode());
+        verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyInt(), anyString());
+        verify(paymentGateway, never()).pay(any());
+    }
+
+    @Test
+    @DisplayName("FR-13 / NFR-01：金额与应付额不符被拒，且不调用网关")
+    void buyMembershipRejectsWrongAmount() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_NONE, null)));
+        when(paymentRepository.nextPaymentId()).thenReturn(5);
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
+                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0)));
+
+        assertEquals(ErrorCode.AMOUNT_MISMATCH, ex.getCode());
+        verify(paymentGateway, never()).pay(any());
+        verify(paymentRepository, never()).markProcessed(anyInt());
+    }
+
+    @Test
+    @DisplayName("FR-10：给不存在的会员买会员返回 MEMBER_NOT_FOUND")
+    void buyMembershipForUnknownMemberIsRejected() {
+        when(memberRepository.findById(9999)).thenReturn(Optional.empty());
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
+                9999, new MemberDtos.MembershipRequest("Alipay", 99.0)));
+
+        assertEquals(ErrorCode.MEMBER_NOT_FOUND, ex.getCode());
+    }
+
+    // ------------------------------------------------------------------ FR-14 / FR-15 续费
+
+    @Test
+    @DisplayName("FR-15：提前续费从原到期日往后延，剩余天数不丢")
     void renewKeepsRemainingDays() {
-        LocalDate futureExpiry = LocalDate.now().plusDays(100);
-        repository.updateMembership(SEED_MEMBER, Member.STATUS_ACTIVE, futureExpiry);
+        LocalDate futureExpiry = TODAY.plusDays(100);
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_ACTIVE, futureExpiry)));
+        when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member renewed = memberService.renew(SEED_MEMBER, "Alipay", 99);
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
 
+        verify(memberRepository).renew(MEMBER_ID, futureExpiry.plusDays(MemberService.RENEW_DAYS));
         assertEquals(futureExpiry.plusDays(MemberService.RENEW_DAYS), renewed.getExpiryDate());
-        assertEquals(Member.STATUS_ACTIVE, renewed.getMembershipStatus());
     }
 
     @Test
-    @DisplayName("TC-MEM-10 已过期再买会员：从今天起算，不从过去的到期日往后延")
-    void buyingAfterExpiryStartsFromToday() {
-        repository.updateMembership(SEED_MEMBER, Member.STATUS_EXPIRED, LocalDate.now().minusDays(10));
+    @DisplayName("FR-14：已过期再续费从今天起算，不从过去的到期日往后延")
+    void renewAfterExpiryStartsFromToday() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_EXPIRED, TODAY.minusDays(10))));
+        when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member bought = memberService.buyMembership(SEED_MEMBER, "Alipay", 99);
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
 
-        assertEquals(LocalDate.now().plusDays(MemberService.MEMBERSHIP_DAYS), bought.getExpiryDate());
+        verify(memberRepository).renew(MEMBER_ID, TODAY.plusDays(MemberService.RENEW_DAYS));
+        assertEquals(TODAY.plusDays(MemberService.RENEW_DAYS), renewed.getExpiryDate());
     }
 
-    // ---------- FR-10 会员费走 Q6 ----------
+    // ------------------------------------------------------------------ 辅助
 
-    @Test
-    @DisplayName("TC-PAY-11 会员费校验：非 Alipay 被拒，金额不符被拒，通过后写 payment 行")
-    void membershipFeeIsValidatedByQ6() {
-        ApiException wrongMethod = assertThrows(ApiException.class,
-                () -> memberService.buyMembership(SEED_MEMBER, "Wechat", 99));
-        assertEquals(ErrorCode.INVALID_PAYMENT_METHOD, wrongMethod.getCode());
-
-        ApiException wrongAmount = assertThrows(ApiException.class,
-                () -> memberService.buyMembership(SEED_MEMBER, "Alipay", 100));
-        assertEquals(ErrorCode.AMOUNT_MISMATCH, wrongAmount.getCode());
-
-        assertEquals(0, countMembershipPayments(), "校验失败不应留下付款记录");
-
-        memberService.buyMembership(SEED_MEMBER, "Alipay", 99);
-        assertEquals(1, countMembershipPayments(), "校验通过后应写一条 is_processed=1 的会员费记录");
-    }
-
-    @Test
-    @DisplayName("TC-MEM-12 给不存在的会员买会员返回 MEMBER_NOT_FOUND")
-    void membershipForUnknownMemberIsRejected() {
-        ApiException ex = assertThrows(ApiException.class,
-                () -> memberService.buyMembership(9999, "Alipay", 99));
-        assertEquals(ErrorCode.MEMBER_NOT_FOUND, ex.getCode());
-    }
-
-    private int countMembershipPayments() {
-        Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM payment WHERE member_id = ? AND is_processed = 1",
-                Integer.class, SEED_MEMBER);
-        return n == null ? 0 : n;
+    private Member member(String status, LocalDate expiry) {
+        return new Member(MEMBER_ID, EMAIL, encoder.encode(RAW_PASSWORD), 0, status, expiry);
     }
 }

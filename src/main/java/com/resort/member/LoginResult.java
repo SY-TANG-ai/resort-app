@@ -1,13 +1,13 @@
 package com.resort.member;
 
-import com.resort.shared.Member;
-
 /**
- * 登录结果：登录成功返回会员本身，外加一个「是否该建议重置密码」的标记。
+ * 登录结果：会员 ID、当前是否有效会员、以及是否该提示重置密码。
+ * 对应开发指南 §2.3「login 返回 member ID、会员状态和 resetOffered」。
  *
- * 为什么不是直接返回 Member：C-02 的成功响应要带 resetOffered（契约 §1.5 第 9 条），
- * 而失败响应走 S3 envelope、data 恒为 null，装不下这个标记。
- * 这是契约里一处没写清的地方，已在交接口径说明里标注，等组内确认。
+ * 为什么不直接返回 Member：C-02 的成功响应只需要这三个字段，
+ * 返回实体容易让人顺手把 passwordHash 序列化出去（NFR-03）。
+ * 失败响应走 S3 envelope、data 恒为 null，装不下 resetOffered，
+ * 因此第 5 次起的提示写在错误消息里（见 MemberService.failureMessage）。
  */
-public record LoginResult(Member member, boolean resetOffered) {
+public record LoginResult(int memberId, boolean active, boolean resetOffered) {
 }

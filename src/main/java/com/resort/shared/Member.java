@@ -15,6 +15,8 @@ public class Member {
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_EXPIRED = "EXPIRED";
     public static final String STATUS_NONE = "NONE";
+    /** 第几次失败起提示可以重置密码（RS FR-09：5 trials）。 */
+    public static final int RESET_HINT_AFTER = 5;
 
     private int guestId;
     private String email;
@@ -54,6 +56,25 @@ public class Member {
         }
         LocalDate base = (expiryDate != null && today.isBefore(expiryDate)) ? expiryDate : today;
         return base.plusDays(days);
+    }
+
+    /**
+     * FR-09：登录失败一次，累计次数 +1，返回累计后的值（由 Service 决定是否落库）。
+     * 计数规则只写在这里，Service 不再自己 failedLogins + 1。
+     */
+    public int recordLoginFailure() {
+        failedLogins = failedLogins + 1;
+        return failedLogins;
+    }
+
+    /** FR-09：登录成功或重置密码成功后清零失败次数。 */
+    public void clearLoginFailures() {
+        failedLogins = 0;
+    }
+
+    /** FR-09：第 5 次失败及以后提示可以重置密码（不锁账户）。 */
+    public boolean isResetOffered() {
+        return failedLogins >= RESET_HINT_AFTER;
     }
 
     public int getGuestId() {

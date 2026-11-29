@@ -1,28 +1,34 @@
 package com.resort.member;
 
 import com.resort.shared.ApiResponse;
-import com.resort.shared.Guest;
 import com.resort.shared.Member;
 import com.resort.web.SessionGuard;
-import com.resort.web.StubGate;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 端点路径与方法名由 api-contract.md §4 表派生（C-01 ~ C-05），请求字段见契约 §4.1。
- * Controller 只做三件事：取参数、检查登录、把返回值包进 envelope；业务规则都在 MemberService。
+ * C-01 ~ C-05 五个会员端点（api-contract.md §4）。请求字段见契约 §4.1，DTO 在 MemberDtos。
+ *
+ * Controller 只做三件事：接收并校验请求（@Valid）、检查登录、把返回值包进 envelope。
+ * 业务规则全在 MemberService；本类不读 StubFixtures，也没有 ?fail 后门（开发指南 §4 判定标准第 4 条）。
  */
 @RestController
 public class MemberController {
+
+    /**
+     * 会员状态在 session 里的键。DS-RUN-06 / FR-10 要求支付成功后当前 session 立刻反映 ACTIVE，
+     * 而 web/SessionGuard 属成员 2，集成时这两个常量应挪进去，这里先放在本类内避免越界。
+     */
+    private static final String SESSION_MEMBER_STATUS = "memberStatus";
+    private static final String SESSION_MEMBER_EXPIRY = "memberExpiry";
 
     private final MemberService memberService;
 
@@ -32,90 +38,64 @@ public class MemberController {
 
     /** C-01 · POST /api/members/register */
     @PostMapping("/api/members/register")
-    public ApiResponse<Object> register(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @RequestBody(required = false) Map<String, Object> body) {
-        StubGate.failIfRequested(fail);
-        Map<String, Object> req = params(body);
-
-        Guest guest = new Guest(0,
-                text(req, "name"),
-                text(req, "identityNumber"),
-                text(req, "phone"),
-                text(req, "email"));
-
-        Member member = memberService.register(text(req, "email"), text(req, "password"), guest);
+    public ApiResponse<Object> register(@Valid @RequestBody MemberDtos.RegisterRequest body) {
+        Member member = memberService.register(body);
         return ApiResponse.ok(row(
                 "memberId", member.getGuestId(),
                 "email", member.getEmail()));
     }
 
-    /** C-02 · POST /api/members/login — 成功后把 memberId 写进 session */
+    /** C-02 · POST /api/members/login — 成功后把 memberId 与会员状态写进 session */
     @PostMapping("/api/members/login")
-    public ApiResponse<Object> login(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @RequestBody(required = false) Map<String, Object> body,
-            HttpSession session) {
-        StubGate.failIfRequested(fail);
-        Map<String, Object> req = params(body);
-
-        LoginResult result = memberService.login(text(req, "email"), text(req, "password"));
-        Member member = result.member();
-        session.setAttribute(SessionGuard.MEMBER_ID, member.getGuestId());
-
+    public ApiResponse<Object> login(@Valid @RequestBody MemberDtos.LoginRequest body, HttpSession session) {
+        LoginResult result = memberService.login(body);
+        session.setAttribute(SessionGuard.MEMBER_ID, result.memberId());
+        session.setAttribute(SESSION_MEMBER_STATUS, result.active() ? Member.STATUS_ACTIVE : Member.STATUS_EXPIRED);
         return ApiResponse.ok(row(
-                "memberId", member.getGuestId(),
-                "isMember", member.isActiveOn(LocalDate.now()),
+                "memberId", result.memberId(),
+                "isMember", result.active(),
                 "resetOffered", result.resetOffered()));
     }
 
     /** C-03 · POST /api/members/password-reset — 邮件发临时密码 */
     @PostMapping("/api/members/password-reset")
-    public ApiResponse<Object> resetPassword(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @RequestBody(required = false) Map<String, Object> body) {
-        StubGate.failIfRequested(fail);
-        Map<String, Object> req = params(body);
-
-        boolean sent = memberService.requestPasswordReset(text(req, "email"));
+    public ApiResponse<Object> resetPassword(@Valid @RequestBody MemberDtos.PasswordResetRequest body) {
+        boolean sent = memberService.requestPasswordReset(body);
         return ApiResponse.ok(row(
-                "email", text(req, "email"),
+                "email", body.email(),
                 "sent", sent));
     }
 
     /** C-04 · POST /api/members/{id}/membership — 只能给自己买 */
     @PostMapping("/api/members/{id}/membership")
-    public ApiResponse<Object> buyMembership(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @PathVariable("id") int id,
-            @RequestBody(required = false) Map<String, Object> body,
-            HttpSession session) {
-        StubGate.failIfRequested(fail);
+    public ApiResponse<Object> buyMembership(@PathVariable("id") int id,
+                                             @Valid @RequestBody MemberDtos.MembershipRequest body,
+                                             HttpSession session) {
         SessionGuard.requireMember(session, id);
-        Map<String, Object> req = params(body);
-
-        double amount = number(req, "amount");
-        Member member = memberService.buyMembership(id, text(req, "method"), amount);
-        return ApiResponse.ok(membershipRow(member, amount));
+        Member member = memberService.buyMembership(id, body);
+        refreshMembershipSession(session, member);
+        return ApiResponse.ok(membershipRow(member, body.amount()));
     }
 
     /** C-05 · POST /api/members/{id}/renew — 只能给自己续费 */
     @PostMapping("/api/members/{id}/renew")
-    public ApiResponse<Object> renew(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @PathVariable("id") int id,
-            @RequestBody(required = false) Map<String, Object> body,
-            HttpSession session) {
-        StubGate.failIfRequested(fail);
+    public ApiResponse<Object> renew(@PathVariable("id") int id,
+                                     @Valid @RequestBody MemberDtos.MembershipRequest body,
+                                     HttpSession session) {
         SessionGuard.requireMember(session, id);
-        Map<String, Object> req = params(body);
-
-        double amount = number(req, "amount");
-        Member member = memberService.renew(id, text(req, "method"), amount);
-        return ApiResponse.ok(membershipRow(member, amount));
+        Member member = memberService.renew(id, body);
+        refreshMembershipSession(session, member);
+        return ApiResponse.ok(membershipRow(member, body.amount()));
     }
 
     // ---------- 辅助 ----------
+
+    /** DS-RUN-06：购买/续费成功后刷新同一个 session，不用重新登录就能看到会员价。 */
+    private void refreshMembershipSession(HttpSession session, Member member) {
+        session.setAttribute(SESSION_MEMBER_STATUS, member.getMembershipStatus());
+        session.setAttribute(SESSION_MEMBER_EXPIRY,
+                member.getExpiryDate() == null ? null : member.getExpiryDate().toString());
+    }
 
     /** C-04 / C-05 共用的成功响应：memberId, expiryDate, active, amount */
     private static Map<String, Object> membershipRow(Member member, double amount) {
@@ -124,31 +104,6 @@ public class MemberController {
                 "expiryDate", member.getExpiryDate() == null ? null : member.getExpiryDate().toString(),
                 "active", member.isActiveOn(LocalDate.now()),
                 "amount", (int) Math.round(amount));
-    }
-
-    private static Map<String, Object> params(Map<String, Object> body) {
-        return body == null ? Collections.<String, Object>emptyMap() : body;
-    }
-
-    private static String text(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        return v == null ? null : String.valueOf(v);
-    }
-
-    /** 金额在契约里是数字（元），Q6 用 double 接。 */
-    private static double number(Map<String, Object> body, String key) {
-        Object v = body.get(key);
-        if (v instanceof Number) {
-            return ((Number) v).doubleValue();
-        }
-        if (v == null || String.valueOf(v).trim().isEmpty()) {
-            return Double.NaN; // 交给 Q6 判金额不符，保持错误码统一
-        }
-        try {
-            return Double.parseDouble(String.valueOf(v).trim());
-        } catch (NumberFormatException e) {
-            return Double.NaN;
-        }
     }
 
     /** key/value 交替拼一个有序 Map，保证 JSON key 顺序与契约 §5 一致。 */
