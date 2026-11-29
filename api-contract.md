@@ -1,6 +1,6 @@
 # Holiday Resort Booking System — API Contract & Stub Baseline
 
-**Version 2.2.0 · 2026-11-29 · Owner: Customer 域（集成 owner）**
+**Version 2.3.0 · 2026-11-29 · Owner: Customer 域（集成 owner）**
 
 > 各版本的改动见文末「变更记录」。
 
@@ -72,6 +72,7 @@
 | `BookingStatus` | `RESERVED` / `CHECKED_IN` / `CHECKED_OUT` / `CANCELLED` | 跟随 DS Fig 3。**不加 `CONFIRMED`**：是否已付用 `payment.processed` 区分。若小组改主意，必须同步改 DS、Fig 3、本契约版本号 +1 |
 | `RoomAvailabilityStatus` | `AVAILABLE` / `BLOCKED` | 每房每天一行，由管理员设置。**「被订走」不在这里记**，只看 `booking_night` 有没有行 |
 | `MembershipStatus` | `ACTIVE` / `EXPIRED` / `NONE` | 过期后不再打折 |
+| `MembershipPlan` | `MONTH` / `YEAR` | 会员时长档位：`MONTH` = 30 天、`YEAR` = 365 天。**只决定时长，不决定价格**（会员费仍为 99 元，见 §1.5 第 3 条）。C-04 / C-05 的请求字段 `plan`。大小写敏感 |
 | 支付方式（字符串，不建枚举） | `Alipay` | **只支持支付宝**（DS §4.2、RS FR-03）。大小写敏感；请求、数据库、`Payment` 类都用这个字面量。其他任何值（包括 `Wechat`）都由 Q6 的 `processPayment()` 抛 `IllegalArgumentException`，返回 `INVALID_PAYMENT_METHOD` |
 | `ReminderDeliveryStatus` | `SENT` / `FAILED` | 发信时才插入记录，规则见 §6.3 |
 
@@ -205,7 +206,7 @@ C-20 请求体是 JSON，只提交新的退房日 `newCheckOut`（必须晚于�
 | C-01 | `email`, `password`（至少 8 位）, `name`, `identityNumber`, `phone` | 全部 |
 | C-02 | `email`, `password` | 全部 |
 | C-03 | `email` | 是 |
-| C-04 / C-05 | `method`（只能是 `Alipay`）, `amount` | 全部 |
+| C-04 / C-05 | `method`（只能是 `Alipay`）, `amount`, `plan`（`MONTH` / `YEAR`） | 全部 |
 | C-07 | `checkIn`, `checkOut`（必须晚于 `checkIn`）, `roomCount`（≥ 1） | 全部 |
 | C-08 | `date`, `status`（`AVAILABLE` / `BLOCKED`）, `price`, `confirmed`（boolean，默认 false） | 除 `confirmed` |
 | C-09 | `name`, `identityNumber`, `phone`, `email`, `roomType`, `checkIn`, `checkOut`, `roomCount`, `specialRequests` | 除 `specialRequests` |
@@ -457,3 +458,4 @@ P1 起每个 Service 都要有自己的单元测试，清单见 `DEV_PLAN.md` §
 | 2.0.0 | 2026-11-27 | ① `Payment` 改回作业 Q6 原样骨架，支付方式只允许 `Alipay`，新增 `AmountDue`；② `booking` 加 `created_at`（15 分钟取消要用）；③ 房态去掉 `OCCUPIED`，占用只看 `booking_night`；④ 新增 C-19 管理员登录与 `NOT_STAFF`；⑤ C-10 加证件号核对；⑥ 金额逐晚相加；⑦ 15 分钟取消前先查一次支付；⑧ 删除两个 Python 校验脚本，以 `mvn test` 为准；⑨ 修复 PATCH 端点测试无法运行的问题 |
 | 2.1.0 | 2026-11-27 | ① 错误处理按 400 / 404 / 405 / 500 返回，不再把 Java 报错原文给用户；② Q6 异常经 `PaymentCheck` 换成 `INVALID_PAYMENT_METHOD` / `AMOUNT_MISMATCH`；③ 新增 §4.1 请求字段，搜房参数必填并校验；④ 登录统一用 session，新增 `NOT_LOGGED_IN`，C-02 返回 `memberId` 和 `resetOffered`；⑤ C-11 取消也要证件号；⑥ 提醒改为发信时才插入记录，删除 `PENDING`，seed 的 reminder 清空；⑦ `AmountDue` 改为查 `booking.total`，不再自己保存；⑧ 删除 C-06 与 `MEMBERSHIP_EXPIRED`；⑨ 补充房间分配、订单号、重置密码、房态冲突后的处理；⑩ 时区与 `@EnableScheduling`；⑪ seed 补 booking 2 的房晚和房态 |
 | 2.2.0 | 2026-11-29 | ① 补录 C-20 延住（`PATCH /api/bookings/{no}/extend`，只收 `newCheckOut`，回 `bookingNo/status/checkOut`）；② 新增 C-21 支付宝异步通知（`POST /api/payments/alipay/notify`），明确它是**全站唯一 `text/plain`、不返回 envelope、不支持 `?fail=`** 的端点，先验签、只触发主动查询、绝不写 `is_processed`；③ §4.1 补两条请求字段并说明 C-21 是表单编码；④ §5 补 S1 样例并将 C-21 单列为纯文本；⑤ §6.2 支付时序点明回调经 Nginx HTTPS 到达 C-21 |
+| 2.3.0 | 2026-11-29 | ① C-04 / C-05 请求体新增必填字段 `plan`（`MONTH` = 30 天 / `YEAR` = 365 天），§1.4 增加 `MembershipPlan` 枚举；② 明确 plan 只决定时长、不决定价格（会员费仍为 99 元）；③ 开通与续费都从 `max(今天, 原到期日)` 起算，避免已生效会员重复购买时丢天数 |

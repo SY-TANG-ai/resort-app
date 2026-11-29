@@ -4,6 +4,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -43,6 +44,10 @@ public final class MemberDtos {
 
     /**
      * C-04 购买会员 / C-05 续费，两者请求体相同。
+     *
+     * plan：会员时长档位，MONTH=30 天 / YEAR=365 天（契约 §4.1、§1.4）。
+     * 非法档位是参数问题，在边界就返回 400 VALIDATION_ERROR。
+     *
      * 金额与应付额的一致性、以及 method 的 Alipay 白名单，都由 PaymentCheck -> Q6 的 Payment 判断，
      * 不在这里用 @Pattern 提前拦：否则 Wechat 会变成 400 VALIDATION_ERROR，
      * 而契约 §4 规定 C-04/C-05 的失败码是 INVALID_PAYMENT_METHOD（与 Customer 域 C-14 的处理一致）。
@@ -51,6 +56,9 @@ public final class MemberDtos {
             @NotBlank String method,
             @NotNull
             @DecimalMin(value = "0.01", message = "金额必须大于 0")
-            Double amount) {
+            Double amount,
+            @NotBlank
+            @Pattern(regexp = "MONTH|YEAR", message = "会员档位只能是 MONTH（30 天）或 YEAR（365 天）")
+            String plan) {
     }
 }

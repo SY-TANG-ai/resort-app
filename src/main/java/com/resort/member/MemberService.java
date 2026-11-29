@@ -39,10 +39,6 @@ public class MemberService {
 
     private static final Logger log = LoggerFactory.getLogger(MemberService.class);
 
-    /** 首次开通的会员天数（C-04 样例：一年）。 */
-    public static final int MEMBERSHIP_DAYS = 365;
-    /** 续费一次增加的天数（C-05 样例：2027-11-18 → 2027-12-18，30 天）。 */
-    public static final int RENEW_DAYS = 30;
     /** 临时密码长度（开发指南 §2.3：8 位以上）。 */
     static final int TEMPORARY_PASSWORD_LENGTH = 8;
 
@@ -173,25 +169,33 @@ public class MemberService {
 
     // ------------------------------------------------------------------ C-04 购买 / C-05 续费
 
-    /** C-04：从支付确认日激活，会员期 MEMBERSHIP_DAYS 天（FR-10）。 */
+    /**
+     * C-04：按档位开通会员。
+     * 起算日取 max(今天, 原到期日)：对未开通/已过期的会员就是「从支付确认日」，
+     * 对仍在有效期内的会员则顺延，不会因为重复点「购买」而丢掉剩余天数（FR-14 的同一原则）。
+     */
     @Transactional
     public Member buyMembership(int memberId, MemberDtos.MembershipRequest request) {
+        MembershipPlan plan = MembershipPlan.from(request.plan());
         Member member = chargeMembershipFee(memberId, request);
-        LocalDate expiry = today().plusDays(MEMBERSHIP_DAYS);
+        LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.activate(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
         member.setExpiryDate(expiry);
+        log.info("membership activated: guestId={} plan={} expiry={}", memberId, plan, expiry);
         return member;
     }
 
-    /** C-05：从 max(到期日, 今天) 往后延，剩余天数不丢（FR-14 / FR-15）。 */
+    /** C-05：按档位续费，从 max(到期日, 今天) 往后延，剩余天数不丢（FR-14 / FR-15）。 */
     @Transactional
     public Member renew(int memberId, MemberDtos.MembershipRequest request) {
+        MembershipPlan plan = MembershipPlan.from(request.plan());
         Member member = chargeMembershipFee(memberId, request);
-        LocalDate expiry = member.renewFrom(today(), RENEW_DAYS);
+        LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.renew(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
         member.setExpiryDate(expiry);
+        log.info("membership renewed: guestId={} plan={} expiry={}", memberId, plan, expiry);
         return member;
     }
 

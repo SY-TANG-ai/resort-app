@@ -18,6 +18,7 @@
 | 11-29 14:30 | 合并到最新 `main` | 遇到 2 个真冲突，110 绿 |
 | 11-29 15:40 | 收到组长三份 instruction 与分工指南，逐条比对 | 发现 10 项结构性缺口 |
 | 11-29 下午 | 按指南改造：DTO、Repository 归位、支付链、测试分层、前端模块 | **134 绿**，见第四节 |
+| 11-29 傍晚 | 组内追加需求：会员改为 30/365 双档位（开通与续费都支持） | 契约升 v2.3.0，**139 绿** |
 
 ---
 
@@ -35,6 +36,7 @@
 | **DEF-06** | 中 | 用 PowerShell `Set-Content -Encoding UTF8` 改写 `.java` 会写入 BOM，javac 报「非法字符 '\ufeff'」 | 改造后首次编译失败 | 改用无 BOM 写入 | PASS |
 | **DEF-07** | 低 | `MemberTest` 里断言第 6 次失败返回 5（应为 6） | 测试红 | 修正期望值 | PASS |
 | **DEF-08** | 中 | `MemberController` 用真实时钟 `LocalDate.now()` 判断响应里的 `active`，而 `MemberService` 用注入的 `Clock` → 一旦注入固定时钟，**响应说「有效」而 Service 按「过期」处理**，两边打架 | 按指南做静态扫描（找 `LocalDate.now()` 直接调用）时发现 | Controller 也注入同一个 `Clock`；`@WebMvcTest` 里用 `@TestConfiguration` 提供固定时钟 | PASS |
+| **DEF-09** | 中 | `buyMembership` 用「今天 + 天数」计算到期日，导致**已生效会员再次点「购买」会丢掉剩余天数**（例如年卡剩 300 天，再买月卡变 30 天） | 加入双档位时审计算术，意识到与 FR-14「提前续费不丢剩余天数」冲突 | 开通与续费统一走 `Member.renewFrom(today, days)`，即 `max(今天, 原到期日) + 天数`；补 `TC-MB-FR14-05` 锁死 | PASS |
 
 环境类问题（非代码缺陷，但影响可复现性）：
 
@@ -59,7 +61,7 @@
 | DEV-04 | 支付链顺序 | 指南 §3.4 写作 insertPending → PaymentCheck | 实际 PaymentCheck → insertPending | 与成员 2 的 `BookingService.confirmPayment` 保持一致，且金额/方式错时不留孤儿 pending 行 |
 | DEV-05 | session 刷新 | `SessionGuard.refreshMembership` | 状态键 `memberStatus` / `memberExpiry` 写在 `MemberController` 内 | `SessionGuard` 归成员 2，集成时这两个常量应挪进去 |
 | DEV-06 | `member.js` 接线 | 页面可用 | 文件已实现（注册/登录/重置/购卡/续费/会员中心渲染），但**未引入** `index.html` | `index.html`、`app.js` 归成员 2 |
-| DEV-07 | 会员期长度 | 无 | 开通 365 天、续费 +30 天 | RS v2.0 与 DS 均未规定；沿用 `api-contract.md` C-04/C-05 样例反推，**仍需组内确认** |
+| DEV-07 | 会员期长度 | 无（RS/DS 均未规定） | 改为**双档位**：`MONTH`=30 天、`YEAR`=365 天，开通与续费都支持（契约 v2.3.0） | 原实现是「开通固定 365、续费固定 30」，组内认为不对称且不合理；2026-11-29 组长授权「先改后通知」。**会员费仍统一 99 元，两档不区分价格**，待确认 |
 | DEV-08 | 主键生成 | 「增加唯一 id」 | `MAX(id)+1` | schema 明确不用 `AUTO_INCREMENT`；并发写入有撞主键风险，建议改自增 |
 | DEV-09 | `TC-ADD-01` 归属 | 指南把重复回调幂等分给成员 1 | 未执行 | 回调入口 `C-21` 在成员 2 的 `BookingController`，测试写在谁的类里需澄清 |
 
@@ -70,17 +72,17 @@
 全仓 `mvn test`：
 
 ```
-Tests run: 134, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 139, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-成员 1 名下新增 **38 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
+成员 1 名下新增 **43 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
 
 | 层次 | 测试类 | 数量 | 技术手段 |
 |---|---|---|---|
 | Unit | `MemberTest` | 8 | 纯对象，不启动 Spring |
-| Unit | `MemberServiceTest` | 14 | Mockito 替代 Repository/Gateway/MailSender，注入**固定 Clock** |
-| Component | `MemberControllerTest` | 8 | `@WebMvcTest` + `MockMvc` + 同一 `MockHttpSession` |
+| Unit | `MemberServiceTest` | 18 | Mockito 替代 Repository/Gateway/MailSender，注入**固定 Clock** |
+| Component | `MemberControllerTest` | 9 | `@WebMvcTest` + `MockMvc` + 同一 `MockHttpSession` |
 | Component | `MemberRepositoryTest` | 8 | `@JdbcTest` + `@Sql` + H2(MySQL mode) |
 
 另有归属成员 1 的既有用例 **23 个**（`PriceCalculatorTest` 7、`PaymentTest` 10、`PaymentCheckTest` 6），

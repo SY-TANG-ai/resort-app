@@ -51,16 +51,20 @@ window.ResortMember = (function () {
         return api.request('POST', ENDPOINTS.passwordReset, { email: email });
     }
 
-    function buyMembership(memberId, amount) {
-        return chargeMembership(ENDPOINTS.membership(memberId), memberId, amount, '购买');
+    function buyMembership(memberId, plan, amount) {
+        return chargeMembership(ENDPOINTS.membership(memberId), memberId, plan, amount, '购买');
     }
 
-    function renew(memberId, amount) {
-        return chargeMembership(ENDPOINTS.renew(memberId), memberId, amount, '续费');
+    function renew(memberId, plan, amount) {
+        return chargeMembership(ENDPOINTS.renew(memberId), memberId, plan, amount, '续费');
     }
 
-    function chargeMembership(path, memberId, amount, action) {
-        return api.request('POST', path, { method: 'Alipay', amount: amount })
+    /**
+     * 会员费统一走一口价（AmountDue.MEMBERSHIP_FEE），plan 只决定时长：
+     * MONTH = 30 天，YEAR = 365 天（契约 §4.1）。价格若将来按档位区分，只需改这里的展示与 AmountDue。
+     */
+    function chargeMembership(path, memberId, plan, amount, action) {
+        return api.request('POST', path, { method: 'Alipay', amount: amount, plan: plan })
             .then(function (envelope) {
                 if (api.isOk(envelope)) {
                     state.memberId = envelope.data.memberId;
@@ -139,8 +143,13 @@ window.ResortMember = (function () {
             + '<p class="member-help">会员价按标准价的 90% 计算；余额与到期日以服务端为准。</p>';
 
         if (state.memberId !== null) {
-            html += '<button type="button" data-member-action="buy">购买会员（¥' + amount + '）</button>'
-                + '<button type="button" data-member-action="renew">续费一年（¥' + amount + '）</button>';
+            html += '<label for="member-plan">会员时长</label>'
+                + '<select id="member-plan">'
+                + '<option value="MONTH">月卡（30 天）</option>'
+                + '<option value="YEAR" selected>年卡（365 天）</option>'
+                + '</select>'
+                + '<button type="button" data-member-action="buy">购买会员（¥' + amount + '）</button>'
+                + '<button type="button" data-member-action="renew">续费（¥' + amount + '）</button>';
         }
         if (state.resetOffered) {
             html += '<button type="button" data-member-action="reset">发送重置邮件</button>';
@@ -159,19 +168,21 @@ window.ResortMember = (function () {
                 return;
             }
             var action = button.getAttribute('data-member-action');
+            var planSelect = host.querySelector('#member-plan');
+            var plan = planSelect ? planSelect.value : 'YEAR';
             button.disabled = true;
             message.textContent = '正在处理…';
 
             var promise;
             if (action === 'buy') {
-                promise = buyMembership(state.memberId, amount).then(function (envelope) {
+                promise = buyMembership(state.memberId, plan, amount).then(function (envelope) {
                     message.textContent = api.isOk(envelope)
                         ? describeSuccess('购买', envelope.data)
                         : describeFailure(envelope, '购买');
                     status.textContent = '当前状态：' + statusText();
                 });
             } else if (action === 'renew') {
-                promise = renew(state.memberId, amount).then(function (envelope) {
+                promise = renew(state.memberId, plan, amount).then(function (envelope) {
                     message.textContent = api.isOk(envelope)
                         ? describeSuccess('续费', envelope.data)
                         : describeFailure(envelope, '续费');

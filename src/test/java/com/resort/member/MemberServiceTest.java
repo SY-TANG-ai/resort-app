@@ -213,14 +213,14 @@ class MemberServiceTest {
                 member(Member.STATUS_NONE, null)));
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
-        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
+        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
 
         verify(paymentRepository).insertPendingMemberPayment(5, MEMBER_ID, 99, "Alipay");
         verify(paymentGateway).pay(any());
         verify(paymentGateway).query(5);
         verify(paymentRepository).markProcessed(5);
-        verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MemberService.MEMBERSHIP_DAYS));
-        assertEquals(TODAY.plusDays(MemberService.MEMBERSHIP_DAYS), member.getExpiryDate());
+        verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
+        assertEquals(TODAY.plusDays(MembershipPlan.YEAR.days()), member.getExpiryDate());
         assertEquals(Member.STATUS_ACTIVE, member.getMembershipStatus());
     }
 
@@ -232,7 +232,7 @@ class MemberServiceTest {
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 99.0)));
+                MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 99.0, "YEAR")));
 
         assertEquals(ErrorCode.INVALID_PAYMENT_METHOD, ex.getCode());
         verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyInt(), anyString());
@@ -247,7 +247,7 @@ class MemberServiceTest {
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0)));
+                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")));
 
         assertEquals(ErrorCode.AMOUNT_MISMATCH, ex.getCode());
         verify(paymentGateway, never()).pay(any());
@@ -260,7 +260,7 @@ class MemberServiceTest {
         when(memberRepository.findById(9999)).thenReturn(Optional.empty());
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                9999, new MemberDtos.MembershipRequest("Alipay", 99.0)));
+                9999, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR")));
 
         assertEquals(ErrorCode.MEMBER_NOT_FOUND, ex.getCode());
     }
@@ -275,10 +275,10 @@ class MemberServiceTest {
                 member(Member.STATUS_ACTIVE, futureExpiry)));
         when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
 
-        verify(memberRepository).renew(MEMBER_ID, futureExpiry.plusDays(MemberService.RENEW_DAYS));
-        assertEquals(futureExpiry.plusDays(MemberService.RENEW_DAYS), renewed.getExpiryDate());
+        verify(memberRepository).renew(MEMBER_ID, futureExpiry.plusDays(MembershipPlan.YEAR.days()));
+        assertEquals(futureExpiry.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
     }
 
     @Test
@@ -288,10 +288,57 @@ class MemberServiceTest {
                 member(Member.STATUS_EXPIRED, TODAY.minusDays(10))));
         when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
 
-        verify(memberRepository).renew(MEMBER_ID, TODAY.plusDays(MemberService.RENEW_DAYS));
-        assertEquals(TODAY.plusDays(MemberService.RENEW_DAYS), renewed.getExpiryDate());
+        verify(memberRepository).renew(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
+        assertEquals(TODAY.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
+    }
+
+    // ------------------------------------------------------------------ 双档位（MONTH / YEAR）
+
+    @Test
+    @DisplayName("FR-10：月卡档位开通，到期日 = 今天 + 30 天")
+    void buyMonthlyPlanAddsThirtyDays() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
+        when(paymentRepository.nextPaymentId()).thenReturn(7);
+
+        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+
+        verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.MONTH.days()));
+        assertEquals(TODAY.plusDays(30), bought.getExpiryDate());
+    }
+
+    @Test
+    @DisplayName("FR-15：月卡档位续费加 30 天，且保留剩余天数")
+    void renewMonthlyPlanKeepsRemainingDays() {
+        LocalDate future = TODAY.plusDays(10);
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
+        when(paymentRepository.nextPaymentId()).thenReturn(8);
+
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+
+        assertEquals(future.plusDays(30), renewed.getExpiryDate());
+    }
+
+    @Test
+    @DisplayName("FR-14：已生效会员重复点「购买」也顺延，不丢剩余天数")
+    void buyWhileActiveKeepsRemainingDays() {
+        LocalDate future = TODAY.plusDays(50);
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
+        when(paymentRepository.nextPaymentId()).thenReturn(9);
+
+        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+
+        assertEquals(future.plusDays(30), bought.getExpiryDate(), "重复购买应顺延而不是从今天重算");
+    }
+
+    @Test
+    @DisplayName("契约 §1.4：非法档位字面量被拒绝")
+    void unknownPlanIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> MembershipPlan.from("WEEK"));
+        assertThrows(IllegalArgumentException.class, () -> MembershipPlan.from("month"));
+        assertEquals(30, MembershipPlan.MONTH.days());
+        assertEquals(365, MembershipPlan.YEAR.days());
     }
 
     // ------------------------------------------------------------------ 辅助

@@ -62,8 +62,8 @@ class ContractTest {
                         "identityNumber", "ID-NEW-01", "phone", "13900000009"), null));
         // 重置密码必须打刚注册的 newbie，不能打 rose——否则会改掉 rose 的密码，后面所有登录用例全挂
         assertThreeFields(call("POST", "/api/members/password-reset", Map.of("email", "newbie@example.com"), null));
-        assertThreeFields(call("POST", "/api/members/1/membership", Map.of("method", "Alipay", "amount", 99), memberCookie));
-        assertThreeFields(call("POST", "/api/members/1/renew", Map.of("method", "Alipay", "amount", 99), memberCookie));
+        assertThreeFields(call("POST", "/api/members/1/membership", Map.of("method", "Alipay", "amount", 99, "plan", "YEAR"), memberCookie));
+        assertThreeFields(call("POST", "/api/members/1/renew", Map.of("method", "Alipay", "amount", 99, "plan", "YEAR"), memberCookie));
         assertThreeFields(call("GET", "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", null, null));
         assertThreeFields(call("PATCH", "/api/rooms/1/availability", Map.of(), staffCookie));
 
@@ -176,11 +176,11 @@ class ContractTest {
         // 会员端点改成 DTO 校验后，body 必须合法才能穿过 @Valid 落到 SessionGuard；
         // 这里要验的是「没登录/操作别人账号被拒」，所以给合法 body、不给 cookie。
         assertError(call("POST", "/api/members/1/membership",
-                Map.of("method", "Alipay", "amount", 99), null), 200, "NOT_LOGGED_IN");
+                Map.of("method", "Alipay", "amount", 99, "plan", "YEAR"), null), 200, "NOT_LOGGED_IN");
 
         String memberCookie = login("/api/members/login", Map.of("email", "rose@example.com", "password", "Member@123"));
         assertError(call("POST", "/api/members/2/renew",
-                Map.of("method", "Alipay", "amount", 99), memberCookie), 200, "NOT_LOGGED_IN");
+                Map.of("method", "Alipay", "amount", 99, "plan", "YEAR"), memberCookie), 200, "NOT_LOGGED_IN");
         assertError(call("GET", "/api/admin/bookings", null, memberCookie), 200, "NOT_STAFF");
 
         assertError(call("POST", "/api/staff/login", Map.of("username", "admin", "password", "wrong"), null),
