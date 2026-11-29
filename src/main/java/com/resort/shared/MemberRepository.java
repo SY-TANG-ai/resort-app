@@ -21,7 +21,7 @@ public class MemberRepository {
             rs.getString("password_hash"),
             rs.getInt("failed_logins"),
             rs.getString("membership_status"),
-            rs.getDate("expiry_date") == null ? null : rs.getDate("expiry_date").toLocalDate().toString());
+            rs.getDate("expiry_date") == null ? null : rs.getDate("expiry_date").toLocalDate());
 
     private final JdbcTemplate jdbc;
 

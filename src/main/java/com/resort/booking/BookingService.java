@@ -345,8 +345,8 @@ public class BookingService {
         if (!"ACTIVE".equals(member.getMembershipStatus())) {
             return false;
         }
-        String expiry = member.getExpiryDate();
-        return expiry == null || !LocalDate.parse(expiry).isBefore(LocalDate.now());
+        LocalDate expiry = member.getExpiryDate();
+        return expiry == null || !expiry.isBefore(LocalDate.now());
     }
 
     /** out_trade_no 里放的是本站 payment_id（契约 §4.1 C-21）；解析不出就当验签后仍不可用。 */

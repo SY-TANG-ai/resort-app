@@ -1,29 +1,59 @@
 package com.resort.shared;
 
+import java.time.LocalDate;
+
 /**
- * 会员。主键即 guest_id，seed 里恒为 1；passwordHash 绝不出现在响应里。
- * 与 sql/schema.sql 对应。空壳阶段 Controller 返回 Map，本类不参与序列化；
- * P1 接 Repository / JPA 时按 DS v3.0 补注解，字段名与 api-contract.md §2 保持一致。
+ * 会员。主键即 guest_id，与 sql/schema.sql 的 member 表对应。
+ * passwordHash 绝不出现在任何响应里（NFR-03）。
+ *
+ * 域方法 isActiveOn / renewFrom 承载 FR-14 与 FR-15：过期判断和续费算术只写在这里，
+ * 其他地方不许自己算到期日（与 PriceCalculator 同一口径原则）。
  */
 public class Member {
+
+    /** api-contract.md §1.4 的 MembershipStatus 字面量，数据库同值。 */
+    public static final String STATUS_ACTIVE = "ACTIVE";
+    public static final String STATUS_EXPIRED = "EXPIRED";
+    public static final String STATUS_NONE = "NONE";
 
     private int guestId;
     private String email;
     private String passwordHash;
     private int failedLogins;
     private String membershipStatus;
-    private String expiryDate;
+    private LocalDate expiryDate;
 
     public Member() {
     }
 
-    public Member(int guestId, String email, String passwordHash, int failedLogins, String membershipStatus, String expiryDate) {
+    public Member(int guestId, String email, String passwordHash, int failedLogins,
+                  String membershipStatus, LocalDate expiryDate) {
         this.guestId = guestId;
         this.email = email;
         this.passwordHash = passwordHash;
         this.failedLogins = failedLogins;
         this.membershipStatus = membershipStatus;
         this.expiryDate = expiryDate;
+    }
+
+    /**
+     * FR-14：会员资格在到期日当天仍然有效，次日起失效。
+     * 只认 expiry_date，不认 membership_status——两份数据一旦不一致，以日期为准。
+     */
+    public boolean isActiveOn(LocalDate date) {
+        return expiryDate != null && !date.isAfter(expiryDate);
+    }
+
+    /**
+     * FR-15：续费从原到期日往后延，剩余天数不丢；已过期或从未开通时从 today 起算。
+     * 返回新的到期日，不修改本对象。
+     */
+    public LocalDate renewFrom(LocalDate today, int days) {
+        if (days < 1) {
+            throw new IllegalArgumentException("续费天数至少为 1");
+        }
+        LocalDate base = (expiryDate != null && today.isBefore(expiryDate)) ? expiryDate : today;
+        return base.plusDays(days);
     }
 
     public int getGuestId() {
@@ -66,12 +96,11 @@ public class Member {
         this.membershipStatus = membershipStatus;
     }
 
-    public String getExpiryDate() {
+    public LocalDate getExpiryDate() {
         return expiryDate;
     }
 
-    public void setExpiryDate(String expiryDate) {
+    public void setExpiryDate(LocalDate expiryDate) {
         this.expiryDate = expiryDate;
     }
-
 }

@@ -42,7 +42,7 @@ INSERT INTO guest (guest_id, name, identity_number, phone, email) VALUES
 
 -- password_hash 是占位值；真实环境必须为 BCrypt('Member@123') 的结果。
 INSERT INTO member (guest_id, email, password_hash, failed_logins, membership_status, expiry_date) VALUES
-  (1, 'rose@example.com', '$2a$10$PLACEHOLDER_REPLACE_WITH_BCRYPT_HASH', 0, 'ACTIVE', '2027-11-18');
+  (1, 'rose@example.com', '$2a$10$hTXzVnv87v0.YC6TVXG8kuZSQP0QgtFCznSBdg8FZgZ/kSCmwwCry', 0, 'ACTIVE', '2027-11-18');
 
 -- R20261118001：2 晚 × 800 × 0.9 = 1440（会员价，见契约 §1.5 计价口径）
 INSERT INTO booking (booking_id, booking_number, guest_id, room_type, check_in, check_out,

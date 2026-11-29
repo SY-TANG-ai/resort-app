@@ -60,9 +60,10 @@ class ContractTest {
         assertThreeFields(call("POST", "/api/members/register",
                 Map.of("email", "newbie@example.com", "password", "Passw0rd!", "name", "新客",
                         "identityNumber", "ID-NEW-01", "phone", "13900000009"), null));
-        assertThreeFields(call("POST", "/api/members/password-reset", Map.of("email", "rose@example.com"), null));
-        assertThreeFields(call("POST", "/api/members/1/membership", Map.of(), memberCookie));
-        assertThreeFields(call("POST", "/api/members/1/renew", Map.of(), memberCookie));
+        // 重置密码必须打刚注册的 newbie，不能打 rose——否则会改掉 rose 的密码，后面所有登录用例全挂
+        assertThreeFields(call("POST", "/api/members/password-reset", Map.of("email", "newbie@example.com"), null));
+        assertThreeFields(call("POST", "/api/members/1/membership", Map.of("method", "Alipay", "amount", 99), memberCookie));
+        assertThreeFields(call("POST", "/api/members/1/renew", Map.of("method", "Alipay", "amount", 99), memberCookie));
         assertThreeFields(call("GET", "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", null, null));
         assertThreeFields(call("PATCH", "/api/rooms/1/availability", Map.of(), staffCookie));
 
@@ -180,6 +181,17 @@ class ContractTest {
 
         assertError(call("POST", "/api/staff/login", Map.of("username", "admin", "password", "wrong"), null),
                 200, "INVALID_CREDENTIALS");
+    }
+
+    /** NFR-03：密码哈希绝不出现在任何响应里（Member 域实现后才真正有意义）。 */
+    @Test
+    void passwordNeverAppearsInMemberResponses() {
+        ResponseEntity<Map> res = call("POST", "/api/members/login",
+                Map.of("email", "rose@example.com", "password", "Member@123"), null);
+        String raw = String.valueOf(res.getBody());
+        assertEquals(Boolean.TRUE, res.getBody().get("ok"), raw);
+        assertTrue(!raw.toLowerCase().contains("password"), "响应里出现了 password 字段：" + raw);
+        assertTrue(!raw.contains("$2a$") && !raw.contains("$2b$"), "响应里出现了哈希：" + raw);
     }
 
     // ---------- helpers ----------
