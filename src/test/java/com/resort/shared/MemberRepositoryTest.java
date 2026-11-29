@@ -157,7 +157,7 @@ class MemberRepositoryTest {
         int guestId = insertMember();
         int paymentId = paymentRepository.nextPaymentId();
 
-        paymentRepository.insertPendingMemberPayment(paymentId, guestId, 99, "Alipay");
+        paymentRepository.insertPendingMemberPayment(paymentId, guestId, 100, "Alipay");
 
         PaymentRepository.PaymentRecord record = paymentRepository.findById(paymentId).orElseThrow();
         assertEquals(Integer.valueOf(guestId), record.memberId());

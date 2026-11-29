@@ -22,6 +22,13 @@ window.ResortMember = (function () {
         renew: function (memberId) { return '/api/members/' + encodeURIComponent(memberId) + '/renew'; }
     };
 
+    /**
+     * 会员费按档位定价（契约 §1.4 / §1.5 第 3 条、AmountDue）：
+     * MONTH = 30 天 / 10 元，YEAR = 365 天 / 100 元。
+     * 价格只在服务端校验，这里仅用于展示与发请求，改价要同时改 AmountDue。
+     */
+    var PLAN_PRICES = { MONTH: 10, YEAR: 100 };
+
     /** 当前页面掌握的会员状态；购买/续费成功后立刻更新，不用重新登录（DS-RUN-06）。 */
     var state = {
         memberId: null,
@@ -134,7 +141,6 @@ window.ResortMember = (function () {
             return;
         }
         var opts = options || {};
-        var amount = typeof opts.amount === 'number' ? opts.amount : 99;
 
         var html = ''
             + '<section class="member-centre" aria-label="会员中心">'
@@ -145,11 +151,11 @@ window.ResortMember = (function () {
         if (state.memberId !== null) {
             html += '<label for="member-plan">会员时长</label>'
                 + '<select id="member-plan">'
-                + '<option value="MONTH">月卡（30 天）</option>'
-                + '<option value="YEAR" selected>年卡（365 天）</option>'
+                + '<option value="MONTH" data-amount="' + PLAN_PRICES.MONTH + '">月卡（30 天，¥' + PLAN_PRICES.MONTH + '）</option>'
+                + '<option value="YEAR" selected data-amount="' + PLAN_PRICES.YEAR + '">年卡（365 天，¥' + PLAN_PRICES.YEAR + '）</option>'
                 + '</select>'
-                + '<button type="button" data-member-action="buy">购买会员（¥' + amount + '）</button>'
-                + '<button type="button" data-member-action="renew">续费（¥' + amount + '）</button>';
+                + '<button type="button" data-member-action="buy">购买会员</button>'
+                + '<button type="button" data-member-action="renew">续费</button>';
         }
         if (state.resetOffered) {
             html += '<button type="button" data-member-action="reset">发送重置邮件</button>';
@@ -170,6 +176,9 @@ window.ResortMember = (function () {
             var action = button.getAttribute('data-member-action');
             var planSelect = host.querySelector('#member-plan');
             var plan = planSelect ? planSelect.value : 'YEAR';
+            var amount = planSelect
+                ? Number(planSelect.options[planSelect.selectedIndex].getAttribute('data-amount'))
+                : PLAN_PRICES.YEAR;
             button.disabled = true;
             message.textContent = '正在处理…';
 

@@ -213,9 +213,9 @@ class MemberServiceTest {
                 member(Member.STATUS_NONE, null)));
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
-        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
+        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
-        verify(paymentRepository).insertPendingMemberPayment(5, MEMBER_ID, 99, "Alipay");
+        verify(paymentRepository).insertPendingMemberPayment(5, MEMBER_ID, 100, "Alipay");
         verify(paymentGateway).pay(any());
         verify(paymentGateway).query(5);
         verify(paymentRepository).markProcessed(5);
@@ -232,7 +232,7 @@ class MemberServiceTest {
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 99.0, "YEAR")));
+                MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 100.0, "YEAR")));
 
         assertEquals(ErrorCode.INVALID_PAYMENT_METHOD, ex.getCode());
         verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyInt(), anyString());
@@ -247,7 +247,7 @@ class MemberServiceTest {
         when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")));
+                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 999.0, "YEAR")));
 
         assertEquals(ErrorCode.AMOUNT_MISMATCH, ex.getCode());
         verify(paymentGateway, never()).pay(any());
@@ -260,7 +260,7 @@ class MemberServiceTest {
         when(memberRepository.findById(9999)).thenReturn(Optional.empty());
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
-                9999, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR")));
+                9999, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")));
 
         assertEquals(ErrorCode.MEMBER_NOT_FOUND, ex.getCode());
     }
@@ -275,7 +275,7 @@ class MemberServiceTest {
                 member(Member.STATUS_ACTIVE, futureExpiry)));
         when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
         verify(memberRepository).renew(MEMBER_ID, futureExpiry.plusDays(MembershipPlan.YEAR.days()));
         assertEquals(futureExpiry.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
@@ -288,7 +288,7 @@ class MemberServiceTest {
                 member(Member.STATUS_EXPIRED, TODAY.minusDays(10))));
         when(paymentRepository.nextPaymentId()).thenReturn(6);
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "YEAR"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
         verify(memberRepository).renew(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
         assertEquals(TODAY.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
@@ -302,7 +302,7 @@ class MemberServiceTest {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
         when(paymentRepository.nextPaymentId()).thenReturn(7);
 
-        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
 
         verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.MONTH.days()));
         assertEquals(TODAY.plusDays(30), bought.getExpiryDate());
@@ -315,7 +315,7 @@ class MemberServiceTest {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
         when(paymentRepository.nextPaymentId()).thenReturn(8);
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
 
         assertEquals(future.plusDays(30), renewed.getExpiryDate());
     }
@@ -327,7 +327,7 @@ class MemberServiceTest {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
         when(paymentRepository.nextPaymentId()).thenReturn(9);
 
-        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 99.0, "MONTH"));
+        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
 
         assertEquals(future.plusDays(30), bought.getExpiryDate(), "重复购买应顺延而不是从今天重算");
     }

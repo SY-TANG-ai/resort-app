@@ -177,7 +177,7 @@ public class MemberService {
     @Transactional
     public Member buyMembership(int memberId, MemberDtos.MembershipRequest request) {
         MembershipPlan plan = MembershipPlan.from(request.plan());
-        Member member = chargeMembershipFee(memberId, request);
+        Member member = chargeMembershipFee(memberId, plan, request);
         LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.activate(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
@@ -190,7 +190,7 @@ public class MemberService {
     @Transactional
     public Member renew(int memberId, MemberDtos.MembershipRequest request) {
         MembershipPlan plan = MembershipPlan.from(request.plan());
-        Member member = chargeMembershipFee(memberId, request);
+        Member member = chargeMembershipFee(memberId, plan, request);
         LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.renew(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
@@ -206,15 +206,16 @@ public class MemberService {
      * 顺序说明：先做 PaymentCheck 再插 pending 行，与 BookingService.confirmPayment 保持一致，
      * 这样金额/方式错误时数据库里不会留下孤儿 pending 记录。
      */
-    private Member chargeMembershipFee(int memberId, MemberDtos.MembershipRequest request) {
+    private Member chargeMembershipFee(int memberId, MembershipPlan plan, MemberDtos.MembershipRequest request) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEMBER_NOT_FOUND));
 
         int amount = (int) Math.round(request.amount());
         int paymentId = paymentRepository.nextPaymentId();
 
-        // 会员费没有订单，约定 bookingID = 0；金额不符 / 方式不是 Alipay 都在这里抛出
-        PaymentCheck.verify(paymentId, AmountDue.MEMBERSHIP_BOOKING_ID, request.amount(), request.method());
+        // 会员费按档位有两条虚拟 bookingID（年卡 0 / 月卡 -1，见 AmountDue）；
+        // 金额不符 / 方式不是 Alipay 都在这里抛出
+        PaymentCheck.verify(paymentId, feeBookingId(plan), request.amount(), request.method());
 
         paymentRepository.insertPendingMemberPayment(paymentId, memberId, amount, request.method());
         paymentGateway.pay(Map.of(
@@ -230,6 +231,13 @@ public class MemberService {
     }
 
     // ------------------------------------------------------------------ 辅助
+
+    /** 档位 → AmountDue 的会员费虚拟订单号（年卡 0、月卡 -1）。 */
+    static int feeBookingId(MembershipPlan plan) {
+        return plan == MembershipPlan.MONTH
+                ? AmountDue.MEMBERSHIP_BOOKING_ID_MONTH
+                : AmountDue.MEMBERSHIP_BOOKING_ID;
+    }
 
     private LocalDate today() {
         return LocalDate.now(clock);

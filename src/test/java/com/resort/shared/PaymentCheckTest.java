@@ -53,6 +53,7 @@ class PaymentCheckTest {
 
     @Test
     void membershipFeeUsesBookingIdZero() {
-        assertTrue(PaymentCheck.verify(1, AmountDue.MEMBERSHIP_BOOKING_ID, 99, "Alipay").isProcessed());
+        assertTrue(PaymentCheck.verify(1, AmountDue.MEMBERSHIP_BOOKING_ID, 100, "Alipay").isProcessed());
+        assertTrue(PaymentCheck.verify(2, AmountDue.MEMBERSHIP_BOOKING_ID_MONTH, 10, "Alipay").isProcessed());
     }
 }

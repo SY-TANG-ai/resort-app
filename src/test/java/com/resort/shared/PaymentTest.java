@@ -79,13 +79,18 @@ class PaymentTest {
         assertThrows(IllegalArgumentException.class, p::processPayment);
     }
 
-    /** TC-PAY-008 会员费：bookingID = 0，应付 99。 */
+    /** TC-PAY-008 会员费：年卡 bookingID = 0 应付 100；月卡 bookingID = -1 应付 10。 */
     @Test
     void membershipFeeUsesFixedAmount() {
-        Payment ok = new Payment(8, AmountDue.MEMBERSHIP_BOOKING_ID, 99, "Alipay");
-        assertTrue(ok.processPayment());
-        Payment wrong = new Payment(9, AmountDue.MEMBERSHIP_BOOKING_ID, 100, "Alipay");
-        assertThrows(IllegalArgumentException.class, wrong::processPayment);
+        Payment yearOk = new Payment(8, AmountDue.MEMBERSHIP_BOOKING_ID, 100, "Alipay");
+        assertTrue(yearOk.processPayment());
+        Payment yearWrong = new Payment(9, AmountDue.MEMBERSHIP_BOOKING_ID, 10, "Alipay");
+        assertThrows(IllegalArgumentException.class, yearWrong::processPayment);
+
+        Payment monthOk = new Payment(11, AmountDue.MEMBERSHIP_BOOKING_ID_MONTH, 10, "Alipay");
+        assertTrue(monthOk.processPayment());
+        Payment monthWrong = new Payment(12, AmountDue.MEMBERSHIP_BOOKING_ID_MONTH, 100, "Alipay");
+        assertThrows(IllegalArgumentException.class, monthWrong::processPayment);
     }
 
     /** TC-PAY-009 异常：订单不存在，没有应付金额可比。 */

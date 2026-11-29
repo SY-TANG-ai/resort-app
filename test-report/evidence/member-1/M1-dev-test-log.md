@@ -61,7 +61,8 @@
 | DEV-04 | 支付链顺序 | 指南 §3.4 写作 insertPending → PaymentCheck | 实际 PaymentCheck → insertPending | 与成员 2 的 `BookingService.confirmPayment` 保持一致，且金额/方式错时不留孤儿 pending 行 |
 | DEV-05 | session 刷新 | `SessionGuard.refreshMembership` | 状态键 `memberStatus` / `memberExpiry` 写在 `MemberController` 内 | `SessionGuard` 归成员 2，集成时这两个常量应挪进去 |
 | DEV-06 | `member.js` 接线 | 页面可用 | 文件已实现（注册/登录/重置/购卡/续费/会员中心渲染），但**未引入** `index.html` | `index.html`、`app.js` 归成员 2 |
-| DEV-07 | 会员期长度 | 无（RS/DS 均未规定） | 改为**双档位**：`MONTH`=30 天、`YEAR`=365 天，开通与续费都支持（契约 v2.3.0） | 原实现是「开通固定 365、续费固定 30」，组内认为不对称且不合理；2026-11-29 组长授权「先改后通知」。**会员费仍统一 99 元，两档不区分价格**，待确认 |
+| DEV-07 | 会员期长度 | 无（RS/DS 均未规定） | 改为**双档位**：`MONTH`=30 天、`YEAR`=365 天，开通与续费都支持（契约 v2.3.0） | 原实现是「开通固定 365、续费固定 30」，组内认为不对称且不合理；2026-11-29 组长授权「先改后通知」 |
+| DEV-10 | 会员费金额 | 无（RS/DS 均未规定） | **按档位定价：月卡 10 元、年卡 100 元**（暂定），`AmountDue` 用两条虚拟 bookingID（0=年卡、-1=月卡） | 原值 99 元来自空壳 `AmountDue.MEMBERSHIP_FEE`，是 Vito 为满足 Q6「按 bookingID 查应付额」随手定的技术占位值，被契约样例固化。组内 2026-11-29 决定改为分档，**数字为暂定，需组长确认** |
 | DEV-08 | 主键生成 | 「增加唯一 id」 | `MAX(id)+1` | schema 明确不用 `AUTO_INCREMENT`；并发写入有撞主键风险，建议改自增 |
 | DEV-09 | `TC-ADD-01` 归属 | 指南把重复回调幂等分给成员 1 | 未执行 | 回调入口 `C-21` 在成员 2 的 `BookingController`，测试写在谁的类里需澄清 |
 
@@ -135,6 +136,24 @@ BUILD SUCCESS
 > 第 10 项是本次改造的一个设计取舍：`MemberDtos` 里**没有**用 `@Pattern("Alipay")`，
 > 因为那会把 Wechat 变成 400 `VALIDATION_ERROR`，而契约 §4 规定 C-04/C-05 的失败码是
 > `INVALID_PAYMENT_METHOD`。判断放在 `PaymentCheck` 里，与成员 2 的 C-14 处理一致。
+
+### 4.2 双档位价格实测（2026-11-29 16:45）
+
+`AmountDue` 用两条虚拟 bookingID 区分档位（0 = 年卡 100 元、-1 = 月卡 10 元），
+Q6 的 `Payment.processPayment()` 因此能对两档分别精确校验。起服务实测：
+
+```
+01 买月卡 amount=10      {"expiryDate":"2027-12-18","amount":10}     ← 原到期 2027-11-18 + 30，剩余天数保留
+02 续年卡 amount=100     {"expiryDate":"2028-12-17","amount":100}    ← 2027-12-18 + 365
+03 月卡付 100            AMOUNT_MISMATCH「应付金额 10.0 元」
+04 年卡付 10             AMOUNT_MISMATCH「应付金额 100.0 元」
+05 plan=WEEK             HTTP 400 VALIDATION_ERROR
+06 GET /api/payments/2   {"processed":true,"amount":10}              ← 月卡付款行
+07 GET /api/payments/3   {"processed":true,"amount":100}             ← 年卡付款行
+```
+
+第 03/04 项是这轮改造的关键验证：**同一个 Q6 `Payment` 类，靠 bookingID 就能分辨两档价格**，
+不需要改动作业要求的原样 `Payment` 代码。
 
 ---
 

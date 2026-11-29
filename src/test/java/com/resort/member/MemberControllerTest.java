@@ -104,12 +104,12 @@ class MemberControllerTest {
         mvc.perform(post("/api/members/1/membership")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"method\":\"Alipay\",\"amount\":99,\"plan\":\"YEAR\"}"))
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"YEAR\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.memberId").value(1))
                 .andExpect(jsonPath("$.data.active").value(true))
                 .andExpect(jsonPath("$.data.expiryDate").value("2027-11-29"))
-                .andExpect(jsonPath("$.data.amount").value(99));
+                .andExpect(jsonPath("$.data.amount").value(100));
 
         assertEquals(Member.STATUS_ACTIVE, session.getAttribute(MEMBER_STATUS_KEY));
         assertEquals("2027-11-29", session.getAttribute("memberExpiry"));
@@ -126,7 +126,7 @@ class MemberControllerTest {
         mvc.perform(post("/api/members/7/membership")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"method\":\"Alipay\",\"amount\":99,\"plan\":\"YEAR\"}"))
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"YEAR\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.memberId").value(7));
     }
@@ -136,7 +136,7 @@ class MemberControllerTest {
     void buyMembershipRequiresLogin() throws Exception {
         mvc.perform(post("/api/members/1/membership")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"method\":\"Alipay\",\"amount\":99,\"plan\":\"YEAR\"}"))
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"YEAR\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.error.code").value("NOT_LOGGED_IN"));
@@ -153,7 +153,7 @@ class MemberControllerTest {
         mvc.perform(post("/api/members/1/membership")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"method\":\"Alipay\",\"amount\":99,\"plan\":\"YEAR\"}"))
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"YEAR\"}"))
                 .andExpect(jsonPath("$.error.code").value("NOT_LOGGED_IN"));
     }
 
@@ -188,7 +188,7 @@ class MemberControllerTest {
         mvc.perform(post("/api/members/1/membership")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"method\":\"Alipay\",\"amount\":99,\"plan\":\"WEEK\"}"))
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"WEEK\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
     }
