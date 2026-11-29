@@ -30,4 +30,10 @@ public final class SessionGuard {
             throw new ApiException(ErrorCode.NOT_STAFF);
         }
     }
+
+    /** 可选的会员身份：搜房 / 下单允许匿名（会员价按这个返回值决定），没登录时返回 null。 */
+    public static Integer optionalMemberId(HttpSession session) {
+        Object loggedIn = session.getAttribute(MEMBER_ID);
+        return loggedIn instanceof Integer ? (Integer) loggedIn : null;
+    }
 }

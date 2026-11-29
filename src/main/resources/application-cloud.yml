@@ -1,5 +1,5 @@
-# cloud：腾讯云 ECS 演示环境（Management 域负责部署）
-# 所有密钥走环境变量，占位符带空默认值，空壳阶段没有密钥也能启动。
+# cloud：腾讯云 ECS 演示环境（Customer 域负责部署与域名/HTTPS）
+# 所有密钥走环境变量；缺少 DB_* 时 cloud profile 会启动失败，这是预期行为（正式环境必须给值）。
 resort:
   profile: cloud
   payment:
@@ -18,6 +18,14 @@ resort:
     # 2000 封是终身配额（限 200/天），重试循环必须加硬上限。
   datasource:
     mode: mysql-on-ecs
+
+spring:
+  datasource:
     url: ${DB_URL:}
     username: ${DB_USER:}
     password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  # 云端建表与 seed 由部署脚本执行一次，应用启动不再改数据库结构
+  sql:
+    init:
+      mode: never

@@ -1,9 +1,14 @@
 package com.resort.shared;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 订单。日期用 ISO 8601 字符串，status 取 BookingStatus 字面量。
- * 与 sql/schema.sql 对应。空壳阶段 Controller 返回 Map，本类不参与序列化；
- * P1 接 Repository / JPA 时按 DS v3.0 补注解，字段名与 api-contract.md §2 保持一致。
+ * 订单。日期用 LocalDate、下单时间用 LocalDateTime（契约 §1.3：yyyy-MM-dd / ISO 8601，时区 Asia/Shanghai）。
+ * status 用 BookingStatus；状态转换只允许 DS Fig 3 的三条：RESERVED → CHECKED_IN / CANCELLED、CHECKED_IN → CHECKED_OUT（FR-18）。
+ * 字段名与 sql/schema.sql 的 booking 表、api-contract.md §2 一致。
  */
 public class Booking {
 
@@ -11,19 +16,21 @@ public class Booking {
     private String bookingNumber;
     private int guestId;
     private String roomType;
-    private String checkIn;
-    private String checkOut;
+    private LocalDate checkIn;
+    private LocalDate checkOut;
     private int roomCount;
     private String source;
     private String specialRequests;
     private int total;
-    private String status;
-    private String createdAt;   // yyyy-MM-dd'T'HH:mm:ss，15 分钟未付自动取消用
+    private BookingStatus status;
+    private LocalDateTime createdAt;   // 下单时间，15 分钟未付自动取消用（契约 §6.3）
 
     public Booking() {
     }
 
-    public Booking(int bookingId, String bookingNumber, int guestId, String roomType, String checkIn, String checkOut, int roomCount, String source, String specialRequests, int total, String status, String createdAt) {
+    public Booking(int bookingId, String bookingNumber, int guestId, String roomType, LocalDate checkIn,
+                   LocalDate checkOut, int roomCount, String source, String specialRequests, int total,
+                   BookingStatus status, LocalDateTime createdAt) {
         this.bookingId = bookingId;
         this.bookingNumber = bookingNumber;
         this.guestId = guestId;
@@ -36,6 +43,54 @@ public class Booking {
         this.total = total;
         this.status = status;
         this.createdAt = createdAt;
+    }
+
+    /**
+     * DS Fig 3 允许的订单状态迁移；其余组合（含自转换）一律拒绝。
+     * CHECKED_OUT / CANCELLED 是终态。
+     */
+    public boolean canTransitionTo(BookingStatus target) {
+        if (status == null || target == null) {
+            return false;
+        }
+        switch (status) {
+            case RESERVED:
+                return target == BookingStatus.CHECKED_IN || target == BookingStatus.CANCELLED;
+            case CHECKED_IN:
+                return target == BookingStatus.CHECKED_OUT;
+            default:   // CHECKED_OUT / CANCELLED
+                return false;
+        }
+    }
+
+    /**
+     * 按 Fig 3 迁移；非法迁移抛 IllegalArgumentException（由 ApiExceptionHandler 转成 VALIDATION_ERROR / 400），
+     * 且不改变当前状态。取消路径的 BOOKING_NOT_CANCELLABLE 由 BookingService.cancelBooking 负责。
+     */
+    public void transitionTo(BookingStatus target) {
+        if (!canTransitionTo(target)) {
+            throw new IllegalArgumentException("当前状态 " + status + " 不允许转换为 " + target);
+        }
+        this.status = target;
+    }
+
+    /**
+     * 延住需要新增占用的房晚日期 = [原 checkOut, newCheckOut)。
+     * 例如原退房 12-03、延到 12-05 → 只新增 12-03、12-04 两晚（原 [checkIn, checkOut) 已占用，不重复生成）。
+     * 新退房日期不晚于当前退房日期（含相等）视为无效延住，拒绝。
+     */
+    public List<LocalDate> extensionNights(LocalDate newCheckOut) {
+        if (newCheckOut == null) {
+            throw new IllegalArgumentException("新退房日期不能为空");
+        }
+        if (!newCheckOut.isAfter(checkOut)) {
+            throw new IllegalArgumentException("新退房日期必须晚于当前退房日期 " + checkOut);
+        }
+        List<LocalDate> nights = new ArrayList<LocalDate>();
+        for (LocalDate day = checkOut; day.isBefore(newCheckOut); day = day.plusDays(1)) {
+            nights.add(day);
+        }
+        return nights;
     }
 
     public int getBookingId() {
@@ -70,19 +125,19 @@ public class Booking {
         this.roomType = roomType;
     }
 
-    public String getCheckIn() {
+    public LocalDate getCheckIn() {
         return checkIn;
     }
 
-    public void setCheckIn(String checkIn) {
+    public void setCheckIn(LocalDate checkIn) {
         this.checkIn = checkIn;
     }
 
-    public String getCheckOut() {
+    public LocalDate getCheckOut() {
         return checkOut;
     }
 
-    public void setCheckOut(String checkOut) {
+    public void setCheckOut(LocalDate checkOut) {
         this.checkOut = checkOut;
     }
 
@@ -118,19 +173,19 @@ public class Booking {
         this.total = total;
     }
 
-    public String getStatus() {
+    public BookingStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(BookingStatus status) {
         this.status = status;
     }
 
-    public String getCreatedAt() {
+    public LocalDateTime getCreatedAt() {
         return createdAt;
     }
 
-    public void setCreatedAt(String createdAt) {
+    public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
     }
 }

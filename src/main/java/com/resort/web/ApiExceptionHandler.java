@@ -5,15 +5,20 @@ import com.resort.shared.ApiResponse;
 import com.resort.shared.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.Objects;
 
 /**
  * JSON 边界：任何异常都转成同一个三字段 envelope（契约 §1.2）。HTTP 状态码按契约 §1.1：
@@ -38,6 +43,29 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiResponse<Object>> handleBadRequest(Exception e) {
         log.info("bad request: {}", e.getMessage());
         return ResponseEntity.badRequest().body(ApiResponse.fail(ErrorCode.VALIDATION_ERROR));
+    }
+
+    /** @Valid 字段校验失败（如房数 < 1、状态为空）：400，取第一条字段提示给用户。 */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<Object>> handleFieldValidation(MethodArgumentNotValidException e) {
+        String message = e.getBindingResult().getFieldErrors().stream()
+                .map(FieldError::getDefaultMessage)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(ErrorCode.VALIDATION_ERROR.getDefaultMessage());
+        log.info("field validation failed: {}", message);
+        return ResponseEntity.badRequest().body(ApiResponse.fail(ErrorCode.VALIDATION_ERROR, message));
+    }
+
+    /**
+     * 数据库唯一键冲突的兜底：booking_night(room_id, stay_date) 是 NFR-04 的落点。
+     * 正常路径由 BookingService 在事务内转成 ROOM_UNAVAILABLE；这里防的是漏网的分支，
+     * 保证任何情况下都不会把 SQL 报错原文/500 抛给用户。
+     */
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ResponseEntity<ApiResponse<Object>> handleDuplicateKey(DuplicateKeyException e) {
+        log.info("duplicate key: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.OK).body(ApiResponse.fail(ErrorCode.ROOM_UNAVAILABLE));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

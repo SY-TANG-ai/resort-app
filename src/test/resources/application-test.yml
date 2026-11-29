@@ -1,0 +1,35 @@
+# 测试专用配置（Customer 域测试阶段 0：测试基础）
+# 用 @ActiveProfiles("test") 激活；@JdbcTest / @SpringBootTest 都从这里取数据源。
+#
+# 三条约定：
+#  1) H2 用 MySQL 兼容模式，库名与 dev 分开（resort-test），失败不会污染 dev 的内存库。
+#  2) 只跑 schema.sql，不灌 seed.sql：每个数据库测试用 @Sql 自建最小数据，方法后回滚，
+#     不依赖 seed 残留（seed 的 booking 1 已占 room 1 的 12-01/12-02，会干扰房晚冲突用例）。
+#  3) 外部服务一律 Stub；阶段 B 起 BookingExpiryService / ReminderService 有了 @Scheduled 方法，
+#     必须在这里显式关掉（resort.scheduling.enabled=false），否则后台会自己取消订单 / 发信，
+#     测试改成注入固定 Clock 直接调 job 方法（不要等真实 15 分钟 / 次日）。
+spring:
+  datasource:
+    url: jdbc:h2:mem:resort-test;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+  jackson:
+    default-property-inclusion: always
+    time-zone: Asia/Shanghai
+
+resort:
+  profile: test
+  scheduling:
+    enabled: false
+  payment:
+    mode: stub
+    callback-enabled: false
+  mail:
+    mode: log
+  datasource:
+    mode: h2-test

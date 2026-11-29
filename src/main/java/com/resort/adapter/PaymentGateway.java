@@ -13,4 +13,11 @@ public interface PaymentGateway {
     Object pay(Map<String, Object> request);
 
     Object query(int paymentId);
+
+    /**
+     * 支付宝异步通知验签（RSA2）。回调是唯一不经过 envelope 的入口，所以安全门只有这一道：
+     * 返回 false 或抛异常都必须视为「未通过」，调用方不得继续查询或写入。
+     * 真实实现在 Alipay adapter 里；桩实现按可预测规则返回，供 dev/test 构造「错签名 / 对签名」两条路径。
+     */
+    boolean verifyNotification(Map<String, String> params);
 }

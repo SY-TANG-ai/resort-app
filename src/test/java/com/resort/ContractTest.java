@@ -10,8 +10,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 契约测试：打真实 URL，校验 api-contract.md §1.1 / §1.2 的状态码和三字段 envelope。
  * 每次合并 main 前随 mvn test 一起跑。端点清单与契约 §4 表一致。
  *
- * P1 注意：Service 换成真实逻辑后，下面 ENDPOINTS 里的请求体要换成契约 §4.1 的合法请求，
- * 而不是删掉这个测试。
+ * 阶段 B 起 Service 换成真实逻辑，S1 里的请求体已按契约 §4.1 换成合法请求，
+ * 并按「建单 → 查单 → 延住 → 付款 → 改状态 → 取消 → 退款」的依赖顺序执行（原先是空 body 逐一打点）。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ContractTest {
@@ -33,46 +36,80 @@ class ContractTest {
     @Autowired
     private TestRestTemplate rest;
 
-    /** {方法, URL, 需要的登录：NONE / MEMBER / STAFF} */
-    private static final String[][] ENDPOINTS = {
-        {"POST",  "/api/members/register", "NONE"},
-        {"POST",  "/api/members/login", "NONE"},
-        {"POST",  "/api/members/password-reset", "NONE"},
-        {"POST",  "/api/members/1/membership", "MEMBER"},
-        {"POST",  "/api/members/1/renew", "MEMBER"},
-        {"GET",   "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", "NONE"},
-        {"PATCH", "/api/rooms/1/availability", "STAFF"},
-        {"POST",  "/api/bookings", "NONE"},
-        {"GET",   "/api/bookings/R20261118001?identityNumber=ID-2024141520286", "NONE"},
-        {"POST",  "/api/bookings/R20261118001/cancel", "NONE"},
-        {"GET",   "/api/admin/bookings", "STAFF"},
-        {"PATCH", "/api/bookings/R20261118001/status", "STAFF"},
-        {"POST",  "/api/payments", "NONE"},
-        {"GET",   "/api/payments/1/query", "NONE"},
-        {"POST",  "/api/bookings/R20261118001/refund", "STAFF"},
-        {"POST",  "/api/reminders/run", "NONE"},
-        {"POST",  "/api/pms/records", "NONE"},
-        {"POST",  "/api/staff/login", "STAFF"}
-    };
-
     /** S1：18 条端点在正确登录后全部可达，且恒三字段（ok / data / error 都存在）。 */
     @Test
     void everyContractEndpointIsReachableAndReturnsThreeFields() {
         String memberCookie = login("/api/members/login", Map.of("email", "rose@example.com", "password", "Member@123"));
         String staffCookie = login("/api/staff/login", Map.of("username", "admin", "password", "Admin@123"));
-        for (String[] ep : ENDPOINTS) {
-            String cookie = "MEMBER".equals(ep[2]) ? memberCookie : "STAFF".equals(ep[2]) ? staffCookie : null;
-            Map<String, Object> body = ep[1].equals("/api/staff/login")
-                    ? Map.of("username", "admin", "password", "Admin@123") : new HashMap<>();
-            ResponseEntity<Map> res = call(ep[0], ep[1], body, cookie);
-            assertEquals(200, res.getStatusCode().value(), ep[0] + " " + ep[1]);
-            Map resBody = res.getBody();
-            assertNotNull(resBody, ep[1] + " 响应为空");
-            assertTrue(resBody.containsKey("ok") && resBody.containsKey("data") && resBody.containsKey("error"),
-                    ep[1] + " 缺字段（三字段必须恒存在）");
-            assertEquals(Boolean.TRUE, resBody.get("ok"), ep[1] + " " + resBody);
-            assertNull(resBody.get("error"), ep[1] + " 成功时 error 必须为 null");
-        }
+
+        // C-09 建单（不给 cookie = 匿名价）。Suite 房在 12-01 可订，1 晚 × 1200。
+        Map<String, Object> createBody = new LinkedHashMap<>();
+        createBody.put("name", "契约测试客");
+        createBody.put("identityNumber", "ID-CONTRACT-01");
+        createBody.put("phone", "13900000000");
+        createBody.put("email", "contract@example.com");
+        createBody.put("roomType", "Suite");
+        createBody.put("checkIn", "2026-12-01");
+        createBody.put("checkOut", "2026-12-02");
+        createBody.put("roomCount", 1);
+        Map<String, Object> created = dataOf(call("POST", "/api/bookings", createBody, null));
+        String bookingNo = String.valueOf(created.get("bookingNo"));
+        int total = ((Number) created.get("total")).intValue();
+
+        // 其余端点按依赖顺序逐条打点，每条都必须 200 + 三字段 + ok=true。
+        assertThreeFields(call("POST", "/api/members/register",
+                Map.of("email", "newbie@example.com", "password", "Passw0rd!", "name", "新客",
+                        "identityNumber", "ID-NEW-01", "phone", "13900000009"), null));
+        assertThreeFields(call("POST", "/api/members/password-reset", Map.of("email", "rose@example.com"), null));
+        assertThreeFields(call("POST", "/api/members/1/membership", Map.of(), memberCookie));
+        assertThreeFields(call("POST", "/api/members/1/renew", Map.of(), memberCookie));
+        assertThreeFields(call("GET", "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", null, null));
+        assertThreeFields(call("PATCH", "/api/rooms/1/availability", Map.of(), staffCookie));
+
+        assertThreeFields(call("GET", "/api/bookings/" + bookingNo + "?identityNumber=ID-CONTRACT-01", null, null));
+        assertThreeFields(call("PATCH", "/api/bookings/" + bookingNo + "/extend",
+                Map.of("newCheckOut", "2026-12-03"), null));
+        assertThreeFields(call("POST", "/api/payments",
+                Map.of("bookingNo", bookingNo, "method", "Alipay", "amount", total), null));
+        assertThreeFields(call("GET", "/api/payments/1/query", null, null));            // seed 的 payment 1
+        assertThreeFields(call("GET", "/api/admin/bookings", null, staffCookie));
+        assertThreeFields(call("PATCH", "/api/bookings/" + bookingNo + "/status",
+                Map.of("status", "CHECKED_IN"), staffCookie));
+        // C-11 取消改用 seed 单 R20261118001（RESERVED）：上面新单已迁到 CHECKED_IN，不能再取消
+        assertThreeFields(call("POST", "/api/bookings/R20261118001/cancel",
+                Map.of("identityNumber", "ID-2024141520286"), null));
+        assertThreeFields(call("POST", "/api/bookings/R20261118001/refund",
+                Map.of("amount", 1440, "reason", "CANCELLED"), staffCookie));
+
+        assertThreeFields(call("POST", "/api/reminders/run", Map.of("date", "2026-11-30"), null));
+        assertThreeFields(call("POST", "/api/pms/records",
+                Map.of("recordType", "ROOM_CHANGE", "payload", Map.of()), null));
+        assertThreeFields(call("POST", "/api/staff/login",
+                Map.of("username", "admin", "password", "Admin@123"), null));
+    }
+
+    /**
+     * C-21：全站唯一不返回 envelope 的端点（支付宝异步通知）。
+     * 支付宝只认纯文本 success / failure，回 JSON 会被判为处理失败并无限重试，所以这里断言 text/plain 且正文不是 JSON。
+     * seed 的 payment 1 存在，桩验签口径是 sign=SIGN_OK。
+     */
+    @Test
+    void alipayNotifyReturnsPlainTextNotEnvelope() {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("out_trade_no", "1");
+        form.add("trade_status", "TRADE_SUCCESS");
+        form.add("sign", "SIGN_OK");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+
+        ResponseEntity<String> res = rest.postForEntity("/api/payments/alipay/notify",
+                new HttpEntity<>(form, headers), String.class);
+
+        assertEquals(200, res.getStatusCode().value());
+        assertEquals("success", res.getBody());
+        assertTrue(res.getHeaders().getContentType() != null
+                        && res.getHeaders().getContentType().isCompatibleWith(MediaType.TEXT_PLAIN),
+                "必须是 text/plain，实际：" + res.getHeaders().getContentType());
     }
 
     /** S2：查不到房是正常结果，返回空数组而不是业务失败。 */
@@ -89,7 +126,8 @@ class ContractTest {
     /** S3：业务失败仍走 HTTP 200 + envelope，error.code 必须是契约里的合法错误码。 */
     @Test
     void s3BusinessFailureUsesEnvelopeAndKnownCode() {
-        ResponseEntity<Map> res = call("POST", "/api/payments?fail=AMOUNT_MISMATCH", new HashMap<>(), null);
+        ResponseEntity<Map> res = call("POST", "/api/payments?fail=AMOUNT_MISMATCH",
+                Map.of("bookingNo", "R20261118001", "method", "Alipay", "amount", 1440), null);
         assertEquals(200, res.getStatusCode().value());
         Map body = res.getBody();
         assertEquals(Boolean.FALSE, body.get("ok"));
@@ -131,7 +169,9 @@ class ContractTest {
     @Test
     void loginIsRequiredWhereTheContractSaysSo() {
         assertError(call("GET", "/api/admin/bookings", null, null), 200, "NOT_STAFF");
-        assertError(call("POST", "/api/bookings/R20261118001/refund", new HashMap<>(), null), 200, "NOT_STAFF");
+        // 未登录的退款：body 必须合法才能穿过 @Valid，落到 SessionGuard 的 NOT_STAFF
+        assertError(call("POST", "/api/bookings/R20261118001/refund",
+                Map.of("amount", 100, "reason", "TEST"), null), 200, "NOT_STAFF");
         assertError(call("POST", "/api/members/1/membership", new HashMap<>(), null), 200, "NOT_LOGGED_IN");
 
         String memberCookie = login("/api/members/login", Map.of("email", "rose@example.com", "password", "Member@123"));
@@ -159,6 +199,24 @@ class ContractTest {
         String setCookie = res.getHeaders().getFirst(HttpHeaders.SET_COOKIE);
         assertNotNull(setCookie, url + " 没有返回 session cookie");
         return setCookie.split(";")[0];
+    }
+
+    /** 断言 200 + 恒三字段 + ok=true，并返回 data。 */
+    private Map<String, Object> dataOf(ResponseEntity<Map> res) {
+        assertThreeFields(res);
+        Map body = res.getBody();
+        return (Map<String, Object>) body.get("data");
+    }
+
+    /** 成功响应必须 HTTP 200，且 ok / data / error 三个 key 恒存在（契约 §1.2）。 */
+    private void assertThreeFields(ResponseEntity<Map> res) {
+        assertEquals(200, res.getStatusCode().value(), String.valueOf(res.getBody()));
+        Map body = res.getBody();
+        assertNotNull(body, "响应为空");
+        assertTrue(body.containsKey("ok") && body.containsKey("data") && body.containsKey("error"),
+                "缺字段（三字段必须恒存在）：" + body);
+        assertEquals(Boolean.TRUE, body.get("ok"), String.valueOf(body));
+        assertNull(body.get("error"), "成功时 error 必须为 null：" + body);
     }
 
     private void assertError(ResponseEntity<Map> res, int status, String code) {

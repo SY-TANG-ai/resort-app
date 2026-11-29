@@ -68,9 +68,9 @@ slice 之间不互相改数据：要改别的域负责的数据，调用对方�
 
 | 域 | 负责的包与类 | 页面 | 自己写的测试（见 §7） |
 |---|---|---|---|
-| **Member** | `shared/**`（维护者）、`member/**`、`StubMailSender` | 注册登录、会员中心 | TC-MEM、TC-PRICE |
-| **Customer** | `booking/**`、`StubPaymentGateway`、`web/**`（集成） | 搜房预订、支付、查单 | TC-BOOK、TC-PAY、TC-JOB |
-| **Management** | `admin/**`、`StubPmsInterface`、管理员登录 | 管理端（房态、订单列表、退款） | TC-ROOM、TC-ADMIN |
+| **Member** | `shared/**`（维护者，`Booking` / `BookingNight` / `BookingStatus` 除外）、`member/**`、支付 adapter | 注册登录、会员中心 | TC-MEM、TC-PRICE |
+| **Customer** | `booking/**`、`shared/Booking` · `shared/BookingNight` · `shared/BookingStatus`、`web/**`（集成） | 搜房预订、支付、查单 | TC-BOOK、TC-PAY、TC-JOB |
+| **Management** | `admin/**`、Mail/PMS adapter、管理员登录 | 管理端（房态、订单列表、退款） | TC-ROOM、TC-ADMIN |
 
 跨域调用只有三条：搜房页 → `RoomService.searchRooms()`；管理端订单页 → `BookingService.listBookings / updateStatus / issueRefund`；会员费 → `PaymentGateway`。
 
@@ -161,7 +161,7 @@ Controller 只负责把请求转成这些参数（字段名见契约 §4.1）、
 ## 9. 协作方式（够用就好）
 
 1. 每人一条 `feat/<domain>` 分支，**至少每两天**合一次 `main`，合并前 `mvn test` 必须全绿。
-2. `shared` 包由 Member 域维护；另外两人需要加字段时在群里提，由维护者改。
+2. `shared` 包由 Member 域维护（`Booking.java` / `BookingNight.java` / `BookingStatus.java` 除外，这三个由 Customer 域直接维护）；另外两人需要加字段时在群里提，由维护者改。
 3. 改契约（字段、端点、枚举、seed）：群里说一声 → 改 `api-contract.md` 和测试 → 版本号 +1。
 4. 做完一个功能就在群里发「URL + 返回的 JSON」或测试截图，截图存 `docs/evidence/`，测试报告直接用。
 5. 密钥只放环境变量，不进 git（见 `.env.example`）。

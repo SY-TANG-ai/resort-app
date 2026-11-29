@@ -1,6 +1,5 @@
-# dev：本机开发 + 演示当天备用链路
-# 空壳阶段所有实现都是 Stub，两个 profile 行为相同；P1 按 profile 注入真实实现。
-# 自定义 resort.* 属性不会被 Spring 自动配置消费，不引入 DataSource，因此空值也能启动。
+# dev：本机开发 + 演示当天备用链路（阶段 A 起 dev 真实接 H2，不再是纯空壳）
+# H2 用 MySQL 兼容模式，与 cloud 的 MySQL 共用 sql/schema.sql + sql/seed.sql，避免两套建表脚本。
 resort:
   profile: dev
   payment:
@@ -9,4 +8,18 @@ resort:
   mail:
     mode: log                 # 邮件写日志，不消耗 DirectMail 配额
   datasource:
-    mode: h2-local            # P1 才启用，见 sql/schema.sql
+    mode: h2-local
+
+spring:
+  datasource:
+    url: jdbc:h2:mem:resort;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  # 启动时按 schema.sql -> seed.sql 顺序建表并灌入冻结 seed（契约 §7）。
+  # 两个脚本都可重复执行：schema 用 IF NOT EXISTS，seed 先按外键逆序 DELETE 再 INSERT。
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/seed.sql

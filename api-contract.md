@@ -1,6 +1,6 @@
 # Holiday Resort Booking System — API Contract & Stub Baseline
 
-**Version 2.1.0 · 2026-11-27 · Owner: Customer 域（集成 owner）**
+**Version 2.2.0 · 2026-11-29 · Owner: Customer 域（集成 owner）**
 
 > 各版本的改动见文末「变更记录」。
 
@@ -133,7 +133,7 @@ refund(refund_id PK, payment_id FK, amount, reason, refund_date)
 reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 ```
 
-要点：8 个业务对象 + `booking_night` 关联实体，共 9 张表、9 个 Java 实体类（均在 `shared`，单一 owner = Member 域）。`guest` 存 FR-02 的姓名 / 证件 / 电话，特殊要求存在 `booking.special_requests`。空壳阶段不接数据库，`schema.sql` / `seed.sql` 只作为 P1 启用 H2 / MySQL 时的脚本。`member.email` 是登录账号（唯一），`guest.email` 是联系邮箱，注册时两处写同一个值。`room_availability` 的日期列统一 `stay_date`（`date` 是 SQL 关键字，故改名），`sql/schema.sql` 与本表一致。
+要点：8 个业务对象 + `booking_night` 关联实体，共 9 张表、9 个 Java 实体类（均在 `shared`；其中 `Booking` / `BookingNight` 归 **Customer 域**，其余归 Member 域）。`guest` 存 FR-02 的姓名 / 证件 / 电话，特殊要求存在 `booking.special_requests`。空壳阶段不接数据库，`schema.sql` / `seed.sql` 只作为 P1 启用 H2 / MySQL 时的脚本。`member.email` 是登录账号（唯一），`guest.email` 是联系邮箱，注册时两处写同一个值。`room_availability` 的日期列统一 `stay_date`（`date` 是 SQL 关键字，故改名），`sql/schema.sql` 与本表一致。
 
 ---
 
@@ -142,7 +142,8 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 | 包 | 内容 | Owner |
 |---|---|---|
 | `com.resort` | `ResortApplication`（**全项目唯一 main**） | 集成 owner，其他人永不改 |
-| `com.resort.shared` | 9 实体 + 4 枚举 + `ApiResponse` / `ErrorInfo` / `ErrorCode` / `ApiException` + `PriceCalculator` + Q6 `Payment` + `AmountDue` / `PaymentCheck` | **Member 域（单一 owner）** |
+| `com.resort.shared`（`Booking` / `BookingNight` / `BookingStatus` 除外） | 6 实体 + 3 枚举 + `ApiResponse` / `ErrorInfo` / `ErrorCode` / `ApiException` + `PriceCalculator` + Q6 `Payment` + `AmountDue` / `PaymentCheck` | **Member 域（单一 owner）** |
+| `com.resort.shared` 中的 `Booking` / `BookingNight` / `BookingStatus` | 订单实体、房晚关联实体与订单状态枚举（含 DS Fig 3 状态机、延住日期计算） | **Customer 域（自 shared 单 owner 豁免）** |
 | `com.resort.member` | `MemberService` / `MemberController` | Member 域 |
 | `com.resort.booking` | `BookingService` / `BookingController` / `ReminderService` | Customer 域 |
 | `com.resort.admin` | `RoomService` / `AdminController` | Management 域 |
@@ -156,7 +157,7 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 
 ---
 
-## 4. 端点总表（18 条）
+## 4. 端点总表（20 条）
 
 「成功 data」列是 S1 的 `data` 顶层 key 集合，与 `web/StubFixtures.payload("C-XX")` 逐字一致。「空形态」= S2 是否适用。
 
@@ -180,10 +181,13 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 | C-17 | POST | `/api/reminders/run` | Customer | `BookingController.runReminders` | `ReminderService.sendDailyReminders(today)` | sent, date | — | — |
 | C-18 | POST | `/api/pms/records` | Management | `PmsStubController.record` | `PmsInterface.record` | recordType, synced | — | VALIDATION_ERROR |
 | C-19 | POST | `/api/staff/login` | Management | `AdminController.staffLogin` | 比对 `resort.staff` 配置 | staffName, role | — | INVALID_CREDENTIALS |
+| C-20 | PATCH | `/api/bookings/{no}/extend` | Customer | `BookingController.extendStay` | `BookingService.extendStay` | bookingNo, status, checkOut | — | BOOKING_NOT_FOUND, ROOM_UNAVAILABLE, VALIDATION_ERROR |
+| C-21 | POST | `/api/payments/alipay/notify` | Customer | `BookingController.alipayNotify` | `BookingService.handlePaymentNotification` | **纯文本 `success` / `failure`，无 envelope** | — | — |
 
 > `PmsStubController` 空壳阶段暂放 `adapter` 包（与旧看板一致），P1 可移入 `web`。
 > C-06（会员报价）已删除：会员价由 C-07 的 `memberPrice` 给出；会员过期不是错误，只是按原价算（FR-14）。
 > C-10 / C-11 只有订单号与证件号**同时**对上才处理，否则一律 `BOOKING_NOT_FOUND`（不提示哪一项错）。
+> **C-21 是全站唯一不返回 envelope 的端点**：`produces=text/plain`，只回纯文本 `success`（已收下，别再重试）/ `failure`（没处理成，请重试）；回 JSON 会被支付宝判为处理失败并无限重试。因此它**既不走三字段、也不支持 `?fail=`**。回调必须**先验签**，通过后**只触发一次主动查询**，**绝不写 `is_processed`**（见 §6.2 第 3 条）。
 > 管理端接口（C-08 / C-12 / C-13 / C-16）要求 session 里 `role=STAFF`，否则 `NOT_STAFF`；C-04 / C-05 要求 session 里的 `memberId` 等于路径里的 `{id}`，否则 `NOT_LOGGED_IN`。
 > 每个端点都支持 `?fail=<ERROR_CODE>` 返回 S3；C-07 / C-12 额外支持 `?empty=true` 返回 S2。
 > 「Service 方法」列是 P1 的调用目标；空壳阶段 Controller 调本域 Service，Service 统一返回 `web.StubFixtures` 的占位数据（C-15 经 `PaymentGateway`、C-18 经 `PmsInterface`）。
@@ -193,6 +197,8 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 ### 4.1 请求字段
 
 金额：订房和会员费的 `amount` 是数字（元），与 Q6 的 `double` 对应；其他金额字段一律整数元。日期一律 `yyyy-MM-dd`。没列出的端点没有请求体。
+
+C-20 请求体是 JSON，只提交新的退房日 `newCheckOut`（必须晚于原退房日；延住期间的房晚被占则整笔不生效，退房日保持不变）。C-21 是唯一例外：请求体为 `application/x-www-form-urlencoded`（支付宝回调格式，**不是 JSON**）。
 
 | ID | 请求字段（GET 为查询参数，其余为 JSON 请求体） | 必填 |
 |---|---|---|
@@ -211,10 +217,12 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 | C-17 | `date`（默认今天，演示时可指定） | 否 |
 | C-18 | `recordType`（`BOOKING` / `ROOM_CHANGE`）, `payload`（对象） | 全部 |
 | C-19 | `username`, `password` | 全部 |
+| C-20 | `newCheckOut`（必须晚于原退房日） | 是 |
+| C-21 | 表单字段：`out_trade_no`（= 本站 `paymentId`）, `trade_status`, `sign`，以及支付宝其余原样字段 | `out_trade_no`, `sign` |
 
-## 5. 成功样例 S1（18 份，逐字对应 `StubFixtures`）
+## 5. 成功样例 S1（20 份，逐字对应 `StubFixtures`）
 
-以下每个 JSON 都是完整 envelope，与 `StubFixtures` 一致。
+以下每个 JSON 都是完整 envelope，与 `StubFixtures` 一致。C-21 是唯一的例外（见其小节）。
 
 #### C-01 · POST /api/members/register
 
@@ -324,6 +332,26 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 { "ok": true, "data": { "staffName": "admin", "role": "STAFF" }, "error": null }
 ```
 
+#### C-20 · PATCH /api/bookings/{no}/extend
+
+```json
+{ "ok": true, "data": { "bookingNo": "R20261118001", "status": "RESERVED", "checkOut": "2026-12-04" }, "error": null }
+```
+
+#### C-21 · POST /api/payments/alipay/notify
+
+**不是 JSON**。请求是 `application/x-www-form-urlencoded`，响应是 `text/plain` 的两个字面量之一（`produces=text/plain`，无 envelope、无引号）：
+
+```
+success
+```
+
+```
+failure
+```
+
+验签不过、`out_trade_no` 解析不出、或主动查询抛错时都返回 `failure`（让支付宝按自己的策略重试）；只有验签通过且主动查询成功才返回 `success`。两种情况都**不写 `is_processed`**。
+
 ---
 
 ## 6. 跨域调用与时序
@@ -340,7 +368,7 @@ reminder(reminder_id PK, booking_id FK, send_date, delivery_status)
 
 1. 前端 `POST /api/bookings` → `createBooking()` 建单，状态 `RESERVED`，一个事务写 `booking_night`。
 2. 前端 `POST /api/payments` → `confirmPayment()` 调 `PaymentCheck.verify(...)`（内部用提交的金额和方式 `new Payment(...)` 再调 Q6 的 `processPayment()`）；通过后才调网关、写数据库 `is_processed`。
-3. `cloud` 上沙箱回调到达后**只触发** `GET /api/payments/{id}/query`，不写状态；`dev` 没有回调，由前端定时主动查询。
+3. `cloud` 上支付宝沙箱回调打到 C-21（`POST /api/payments/alipay/notify`，需 `resort.payment.callback-enabled=true` 并经 Nginx HTTPS 暴露公网），回调**先验签**，通过后**只触发** `GET /api/payments/{id}/query`，不写状态，最后回纯文本 `success`/`failure`；`dev` 没有回调（`callback-enabled=false`），由前端定时主动查询。
 4. `GET /api/payments/{id}/query` 只读，返回 `processed`。
 5. 15 分钟未付自动取消 job 只处理 `processed=false` 的订单。
 
@@ -395,7 +423,7 @@ seed 里的 id 别随便改：测试和示例 URL 都用到了它们。要改就
 ## 9. 改契约与日常协作
 
 1. 要改字段、端点、枚举或 seed：先在群里说，确认后改本文、改 `StubFixtures` / `ContractTest`，版本号 +1。
-2. `shared` 包（实体、枚举、计价）由 Member 域维护，另两人提需求。
+2. `shared` 包（实体、枚举、计价）由 Member 域维护，另两人提需求。**例外**：`shared/Booking.java`、`shared/BookingNight.java`、`shared/BookingStatus.java` 由 Customer 域直接维护，不必先提需求（见 §3 归属表）。
 3. 每人一条 `feat/<domain>` 分支，**至少每两天**合一次 `main`；合并前 `mvn test` 必须全绿。
 4. 做完一个功能，在群里发「URL + 实际返回的 JSON」。
 
@@ -405,7 +433,7 @@ seed 里的 id 别随便改：测试和示例 URL 都用到了它们。要改就
 
 | 测试类 | 作用 |
 |---|---|
-| `ContractTest` | 打 18 条真实 URL（先登录拿 cookie），检查三字段 envelope、空结果、业务失败、400 / 404 / 405、登录拦截、搜房参数校验 |
+| `ContractTest` | 打 20 条真实 URL（先登录拿 cookie），检查三字段 envelope、空结果、业务失败、400 / 404 / 405、登录拦截、搜房参数校验，以及 C-21 必须返回纯文本 `success`/`failure` |
 | `shared/PaymentTest` | Q6 的 10 个用例（金额相等 / Wechat 被拒 / 少付 / 多付 / 其他方式 / 大小写 / 空值 / 会员费 / 订单不存在） |
 | `shared/PaymentCheckTest` | Q6 异常 → `INVALID_PAYMENT_METHOD` / `AMOUNT_MISMATCH` / `BOOKING_NOT_FOUND` |
 | `shared/PriceCalculatorTest` | 会员 9 折、逐晚相加、HALF_UP、折扣只打一次、0 晚 / 0 间被拒 |
@@ -428,3 +456,4 @@ P1 起每个 Service 都要有自己的单元测试，清单见 `DEV_PLAN.md` §
 | 1.0.0 | 2026-11-18 | 初版 |
 | 2.0.0 | 2026-11-27 | ① `Payment` 改回作业 Q6 原样骨架，支付方式只允许 `Alipay`，新增 `AmountDue`；② `booking` 加 `created_at`（15 分钟取消要用）；③ 房态去掉 `OCCUPIED`，占用只看 `booking_night`；④ 新增 C-19 管理员登录与 `NOT_STAFF`；⑤ C-10 加证件号核对；⑥ 金额逐晚相加；⑦ 15 分钟取消前先查一次支付；⑧ 删除两个 Python 校验脚本，以 `mvn test` 为准；⑨ 修复 PATCH 端点测试无法运行的问题 |
 | 2.1.0 | 2026-11-27 | ① 错误处理按 400 / 404 / 405 / 500 返回，不再把 Java 报错原文给用户；② Q6 异常经 `PaymentCheck` 换成 `INVALID_PAYMENT_METHOD` / `AMOUNT_MISMATCH`；③ 新增 §4.1 请求字段，搜房参数必填并校验；④ 登录统一用 session，新增 `NOT_LOGGED_IN`，C-02 返回 `memberId` 和 `resetOffered`；⑤ C-11 取消也要证件号；⑥ 提醒改为发信时才插入记录，删除 `PENDING`，seed 的 reminder 清空；⑦ `AmountDue` 改为查 `booking.total`，不再自己保存；⑧ 删除 C-06 与 `MEMBERSHIP_EXPIRED`；⑨ 补充房间分配、订单号、重置密码、房态冲突后的处理；⑩ 时区与 `@EnableScheduling`；⑪ seed 补 booking 2 的房晚和房态 |
+| 2.2.0 | 2026-11-29 | ① 补录 C-20 延住（`PATCH /api/bookings/{no}/extend`，只收 `newCheckOut`，回 `bookingNo/status/checkOut`）；② 新增 C-21 支付宝异步通知（`POST /api/payments/alipay/notify`），明确它是**全站唯一 `text/plain`、不返回 envelope、不支持 `?fail=`** 的端点，先验签、只触发主动查询、绝不写 `is_processed`；③ §4.1 补两条请求字段并说明 C-21 是表单编码；④ §5 补 S1 样例并将 C-21 单列为纯文本；⑤ §6.2 支付时序点明回调经 Nginx HTTPS 到达 C-21 |

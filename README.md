@@ -63,9 +63,9 @@ POST / PATCH 端点地址栏敲不出来，用 Postman 或页面按钮；请求�
 
 | 域 | 只改这些文件 | 外部集成（Stage 4 才做） |
 |---|---|---|
-| Member | `shared/**`（单一 owner）、`member/**`、`adapter/StubMailSender.java` | 阿里云 DirectMail |
-| Customer | `booking/**`、`adapter/StubPaymentGateway.java`、`web/**`（集成 owner） | 支付宝开放平台沙箱 |
-| Management | `admin/**`、`adapter/StubPmsInterface.java`、ECS 部署脚本 | 腾讯云 ECS + MySQL |
+| Member | `shared/**`（维护者，`Booking` / `BookingNight` / `BookingStatus` 除外）、`member/**`、`adapter/StubPaymentGateway.java`、`adapter/AlipayPaymentGateway.java` | 支付宝开放平台沙箱 |
+| Customer | `booking/**`、`shared/Booking` · `shared/BookingNight` · `shared/BookingStatus`、`web/**`（集成 owner）、`ResortApplication.java`、`deploy/*` | 腾讯云 ECS + MySQL + HTTPS |
+| Management | `admin/**`、`adapter/StubMailSender.java`、`adapter/DirectMailSender.java`、`adapter/StubPmsInterface.java` | 阿里云 DirectMail、PMS 接口 |
 
 **三条跨域调用**（合并时必验，见契约 §6.1）：搜房页 → `RoomService.searchRooms()`；管理端订单页 → `BookingService.listBookings()`；会员费 → `PaymentGateway`。
 

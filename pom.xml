@@ -5,9 +5,9 @@
   <modelVersion>4.0.0</modelVersion>
 
   <!--
-    空壳工程：只引 starter-web + starter-test。
-    故意不引 JDBC / JPA / Lombok：空壳不接数据库、不需要注解处理，
-    保证三人 clone 下来第一次 mvn test 就能跑通（P1 再按 profile 加依赖）。
+    P1 阶段 A（Customer 域）：加 JDBC / validation / 数据库驱动 / BCrypt。
+    dev 走 H2（MySQL 模式），cloud 走 ECS 上的 MySQL，两边共用 sql/schema.sql + sql/seed.sql。
+    不引 JPA / Lombok：数据访问统一用 JdbcTemplate，SQL 直接对应 DS §3.3。
   -->
   <parent>
     <groupId>org.springframework.boot</groupId>
@@ -34,6 +34,30 @@
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <!-- 契约 §4.1 的请求字段校验：email / 密码长度 / 日期范围 / roomCount 等 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <!-- 只为 BCrypt 密码哈希（NFR-03），不引入整套 Spring Security -->
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-crypto</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
@@ -46,6 +70,16 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- sql/ 映射成 classpath:db/，让 schema.sql / seed.sql 只有一份，Spring 直接用它们 -->
+      <resource>
+        <directory>sql</directory>
+        <targetPath>db</targetPath>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.springframework.boot</groupId>

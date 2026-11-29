@@ -1,0 +1,29 @@
+# systemd 单元：Holiday Resort Booking System（cloud profile）
+# 安装： sudo cp deploy/resort-app.service /etc/systemd/system/ && sudo systemctl daemon-reload
+# 启停： sudo systemctl enable --now resort-app   /   sudo systemctl status resort-app
+[Unit]
+Description=Holiday Resort Booking System (cloud)
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=resort
+Group=resort
+WorkingDirectory=/opt/resort
+
+# 密钥与 DB 连接串都从这个文件读（chmod 600，绝不进 git）
+EnvironmentFile=/etc/resort/resort.env
+
+# 不改 Java 代码切 profile：只由这里决定，dev/cloud 靠配置区分
+ExecStart=/usr/bin/java -jar /opt/resort/resort-app.jar --spring.profiles.active=cloud
+
+# 崩溃或 ECS 重启后自动拉起（DS-EXT：重启后数据仍在 MySQL，sql.init.mode=never）
+Restart=always
+RestartSec=5
+
+# 日志落到 /var/log/resort，交给 journald + 文件双写
+StandardOutput=append:/var/log/resort/app.log
+StandardError=append:/var/log/resort/app.log
+
+[Install]
+WantedBy=multi-user.target
