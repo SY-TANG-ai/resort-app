@@ -19,6 +19,7 @@
 | 11-29 15:40 | 收到组长三份 instruction 与分工指南，逐条比对 | 发现 10 项结构性缺口 |
 | 11-29 下午 | 按指南改造：DTO、Repository 归位、支付链、测试分层、前端模块 | **134 绿**，见第四节 |
 | 11-29 傍晚 | 组内追加需求：会员改为 30/365 双档位（开通与续费都支持） | 契约升 v2.3.0，**139 绿** |
+| 11-29 晚 | 提前落地 Alipay adapter（不接真实沙箱） | 新增 13 条本地 mock 测试，**152 绿** |
 
 ---
 
@@ -56,15 +57,17 @@
 | 编号 | 项 | 指南要求 | 实际做法 | 原因 |
 |---|---|---|---|---|
 | DEV-01 | `PaymentGateway` 类型 | `pay/query/refund/verifyNotification` 四方法 + 强类型 record，禁止裸 `Object` | 保持现有 `pay(Map)` / `query(int)` / `verifyNotification(Map)`，返回 `Object` | 接口已被成员 2 的 `BookingService`、`BookingExpiryService` 共 4 处调用；改签名会破坏他名下文件。**建议在真实 Alipay adapter 落地时一并改造** |
-| DEV-02 | `AlipayPaymentGateway` | 阶段 C 实现 RSA2 + sandbox + timeout | **未实现** | 组内明确「具体支付功能本周不做」；`TC-MB-EXT-01` 记 BLOCKED |
+| DEV-02 | `AlipayPaymentGateway` | 阶段 C 实现 RSA2 + sandbox + timeout | **代码已实现**：RSA2 签名/验签、precreate、trade.query、trade.refund、可配超时、缺配置快速失败；13 条本地 mock 测试全绿。**真实沙箱联调未做** | 沙箱账号/密钥尚未申请；按组内决定留到 Stage 4，届时只需填 `.env` 并切 `cloud` profile，代码无需再改 |
 | DEV-03 | `buyMembership` 起算日 | 「成功后从确认日激活」 | 到期日 = 今天 + 365 天（不保留旧剩余天数） | 按 FR-10 字面；「保留剩余天数」只用于 `renew`（FR-14/15）。若组内认为购买也应保底，改一行 |
 | DEV-04 | 支付链顺序 | 指南 §3.4 写作 insertPending → PaymentCheck | 实际 PaymentCheck → insertPending | 与成员 2 的 `BookingService.confirmPayment` 保持一致，且金额/方式错时不留孤儿 pending 行 |
 | DEV-05 | session 刷新 | `SessionGuard.refreshMembership` | 状态键 `memberStatus` / `memberExpiry` 写在 `MemberController` 内 | `SessionGuard` 归成员 2，集成时这两个常量应挪进去 |
 | DEV-06 | `member.js` 接线 | 页面可用 | 文件已实现（注册/登录/重置/购卡/续费/会员中心渲染），但**未引入** `index.html` | `index.html`、`app.js` 归成员 2 |
 | DEV-07 | 会员期长度 | 无（RS/DS 均未规定） | 改为**双档位**：`MONTH`=30 天、`YEAR`=365 天，开通与续费都支持（契约 v2.3.0） | 原实现是「开通固定 365、续费固定 30」，组内认为不对称且不合理；2026-11-29 组长授权「先改后通知」 |
-| DEV-10 | 会员费金额 | 无（RS/DS 均未规定） | **按档位定价：月卡 10 元、年卡 100 元**（暂定），`AmountDue` 用两条虚拟 bookingID（0=年卡、-1=月卡） | 原值 99 元来自空壳 `AmountDue.MEMBERSHIP_FEE`，是 Vito 为满足 Q6「按 bookingID 查应付额」随手定的技术占位值，被契约样例固化。组内 2026-11-29 决定改为分档，**数字为暂定，需组长确认** |
 | DEV-08 | 主键生成 | 「增加唯一 id」 | `MAX(id)+1` | schema 明确不用 `AUTO_INCREMENT`；并发写入有撞主键风险，建议改自增 |
 | DEV-09 | `TC-ADD-01` 归属 | 指南把重复回调幂等分给成员 1 | 未执行 | 回调入口 `C-21` 在成员 2 的 `BookingController`，测试写在谁的类里需澄清 |
+| DEV-10 | 会员费金额 | 无（RS/DS 均未规定） | **按档位定价：月卡 10 元、年卡 100 元**（暂定），`AmountDue` 用两条虚拟 bookingID（0=年卡、-1=月卡） | 原值 99 元来自空壳 `AmountDue.MEMBERSHIP_FEE`，是 Vito 为满足 Q6「按 bookingID 查应付额」随手定的技术占位值，被契约样例固化。组内 2026-11-29 决定改为分档，**数字为暂定，需组长确认** |
+| DEV-11 | 金额单位 | 契约 §1.3 写「网关请求参数按官方要求用分」 | 实际按**元**实现（`total_amount` 两位小数） | 支付宝开放平台的 `total_amount` 单位就是元，不是分；契约这句写错了，需成员 2 修正，否则后人照着实现会错 100 倍 |
+| DEV-12 | `pay()` 的语义 | 契约 §6.2 是 `pay → query → markProcessed` 的同步流程 | 已实现为「precreate 建单 → 返回二维码」，`processed` 恒为 false；`query` 才是最终依据 | 预创建不等于已付款。**异步付款成功后由谁 `markProcessed` 尚未定义**（契约说回调只查不写），需与成员 2 定流程后再接线 |
 
 ---
 
@@ -73,11 +76,11 @@
 全仓 `mvn test`：
 
 ```
-Tests run: 139, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 152, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-成员 1 名下新增 **43 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
+成员 1 名下新增 **56 个用例**，按层次分布（完全对齐测试指南 §3 分工表）：
 
 | 层次 | 测试类 | 数量 | 技术手段 |
 |---|---|---|---|
@@ -85,6 +88,7 @@ BUILD SUCCESS
 | Unit | `MemberServiceTest` | 18 | Mockito 替代 Repository/Gateway/MailSender，注入**固定 Clock** |
 | Component | `MemberControllerTest` | 9 | `@WebMvcTest` + `MockMvc` + 同一 `MockHttpSession` |
 | Component | `MemberRepositoryTest` | 8 | `@JdbcTest` + `@Sql` + H2(MySQL mode) |
+| Component | `AlipayPaymentGatewayTest` | 13 | JDK `HttpServer` 本地 mock 网关，不访问真实沙箱 |
 
 另有归属成员 1 的既有用例 **23 个**（`PriceCalculatorTest` 7、`PaymentTest` 10、`PaymentCheckTest` 6），
 以及合同测试中的 NFR-03 断言 1 条。
@@ -106,8 +110,8 @@ BUILD SUCCESS
 
 | 检查 | 方法 | 结果 |
 |---|---|---|
-| 干净重建 | `mvn clean test` | 134 绿 |
-| 用例间隐性依赖 | `mvn test -Dsurefire.runOrder=random` | 134 绿，说明没有依赖执行顺序的用例 |
+| 干净重建 | `mvn clean test` | 152 绿 |
+| 用例间隐性依赖 | `mvn test -Dsurefire.runOrder=random` | 152 绿，说明没有依赖执行顺序的用例 |
 | 接口端到端 | 起服务打真实 HTTP，13 项 | 全部符合契约（见下表） |
 | 跨域数据一致性 | 我们写的会员费 payment 行，用成员 2 的 `GET /api/payments/{id}/query` 读 | payment 2/3 均返回 `processed=true, amount=99` |
 | 后门残留 | 全仓搜 `StubFixtures` / `StubGate` | member 包**零引用**（只剩注释）；其余引用都在 booking/admin/room 等他人文件 |

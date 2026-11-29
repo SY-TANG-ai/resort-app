@@ -1,5 +1,6 @@
 package com.resort.adapter;
 
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -9,13 +10,17 @@ import java.util.Map;
  * dev 的支付空壳：不连支付宝，不发真实网络请求。
  *
  * 开发指南 §2.3 要求「结果可配置但必须可重复」，所以这里不再从 StubFixtures 取数，
- * 而是固定返回「已支付」。真实实现（AlipayPaymentGateway，RSA2 + sandbox + timeout）
- * 属于 Stage 4 的外部集成，本阶段不做。
+ * 而是固定返回「已支付」。
+ *
+ * 与 {@link AlipayPaymentGateway} 的分工靠 profile 区分（DS-EXT-01/02）：
+ * cloud 走真实支付宝，其余（dev / test）走本类的确定性桩。
+ * 真实沙箱联调留在 Stage 4，届时只需配好 .env 并切 cloud profile。
  *
  * verifyNotification 的判定是 dev 唯一的「验签」路径：sign=SIGN_OK 才算通过，
  * 其余（缺失、伪造、错误编码）一律不通过——C-21 的负数用例依赖这个规则。
  */
 @Service
+@Profile("!cloud")
 public class StubPaymentGateway implements PaymentGateway {
 
     /** dev 下「验签通过」的约定值。 */
