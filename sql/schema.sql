@@ -1,12 +1,14 @@
 -- ============================================================
--- Holiday Resort Booking System · 9 张表
--- 与 api-contract.md v1.0.0 §2 逐字对应；tools/verify_contract.py 会校验。
--- 空壳阶段本文件不会被执行，P1 接 H2(dev) / MySQL(cloud) 时启用。
+-- Holiday Resort Booking System · 9 张表（Owner：成员 3）
+-- 与 api-contract.md §2 对应。dev / test 由 Spring 在启动时执行（classpath:db/schema.sql），
+-- cloud 由 deploy/init-db.sh 在 MySQL 上执行一次。H2（MySQL 模式）与 MySQL 共用这一份。
 --
 -- 兼容性约定：
---  1) 金额统一 INT，单位「元」；只有 PaymentGateway 向支付宝发请求时才 ×100 换成分。
---  2) 所有主键显式给值（seed 里写死），不用 AUTO_INCREMENT，避开 H2/MySQL 方言差异。
---  3) 日期列名统一 stay_date（DEV_PLAN §3 写作 date，因 H2 关键字兼容性改名）。
+--  1) 金额统一 INT，单位「元」；只有 PaymentGateway 内部按支付宝格式换算。
+--  2) 主键由各 Repository 显式给值（目前是 MAX(id)+1），不用 AUTO_INCREMENT。
+--  3) 日期列名统一 stay_date（date 是 SQL 关键字）。
+--  4) 本文件只用 H2 普通模式和 MySQL 都认的写法（@JdbcTest 会换成普通模式的 H2）。
+--     查询索引单独放在 sql/indexes.sql，只在云端 MySQL 初始化时执行一次。
 -- ============================================================
 
 CREATE TABLE IF NOT EXISTS room (
@@ -81,6 +83,7 @@ CREATE TABLE IF NOT EXISTS payment (
   amount          INT NOT NULL,              -- 单位：元
   payment_method  VARCHAR(20) NOT NULL,     -- 只允许 Alipay
   is_processed    INT NOT NULL DEFAULT 0,
+  gateway_trade_no VARCHAR(64),             -- 支付宝返回的 trade_no；out_trade_no 就是 payment_id，可为空
   FOREIGN KEY (booking_id) REFERENCES booking(booking_id),
   FOREIGN KEY (member_id) REFERENCES member(guest_id),
   CONSTRAINT chk_payment_owner CHECK (
@@ -98,11 +101,13 @@ CREATE TABLE IF NOT EXISTS refund (
   FOREIGN KEY (payment_id) REFERENCES payment(payment_id)
 );
 
--- 入住前 1 天一次；发信时才插入记录。已有 SENT 记录就不再发，FAILED 最多共试 3 次。
+-- 入住前 1 天提醒。每次发信尝试插入一行（SENT 或 FAILED），所以「试了几次」直接数行数：
+-- 已有 SENT 就不再发；同一订单的尝试（SENT + FAILED）总数最多 3 次。
 CREATE TABLE IF NOT EXISTS reminder (
   reminder_id       INT PRIMARY KEY,
   booking_id        INT NOT NULL,
-  send_date         DATE NOT NULL,
+  send_date         DATE NOT NULL,          -- 这次尝试是哪一天发的（入住前 1 天）
   delivery_status   VARCHAR(20) NOT NULL,   -- SENT / FAILED（发信时才插入）
+  attempted_at      TIMESTAMP,              -- 这次尝试的时间（Asia/Shanghai）
   FOREIGN KEY (booking_id) REFERENCES booking(booking_id)
 );

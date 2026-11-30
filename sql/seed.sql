@@ -1,7 +1,7 @@
 -- ============================================================
--- 冻结的 seed · 与 api-contract.md v1.0.0 §7 逐字对应
--- ID 不许改：改任意一个 = 契约版本号 +1 + 群里广播 + 同步改 StubFixtures / ContractTest。
--- 空壳阶段不执行；P1 启用 H2 / MySQL 时按 schema.sql → seed.sql 顺序加载。
+-- 固定演示数据 · 与 api-contract.md §7 对应（Owner：成员 3）
+-- ID 不要随便改：ContractTest 和示例 URL 都用到了它们；要改就同步改测试，并在群里说一声。
+-- dev 启动时按 schema.sql → seed.sql 顺序加载；可重复执行（先按外键逆序 DELETE）。
 -- ============================================================
 
 -- 可重复执行：按外键逆序清理
@@ -40,7 +40,7 @@ INSERT INTO guest (guest_id, name, identity_number, phone, email) VALUES
   (1, '王舒仪', 'ID-2024141520286', '13800000001', 'rose@example.com'),
   (2, '李雷',   'ID-2024141520287', '13800000002', 'lilei@example.com');
 
--- password_hash 是占位值；真实环境必须为 BCrypt('Member@123') 的结果。
+-- password_hash 是 BCrypt('Member@123') 的结果（演示账号 rose@example.com / Member@123）。
 INSERT INTO member (guest_id, email, password_hash, failed_logins, membership_status, expiry_date) VALUES
   (1, 'rose@example.com', '$2a$10$hTXzVnv87v0.YC6TVXG8kuZSQP0QgtFCznSBdg8FZgZ/kSCmwwCry', 0, 'ACTIVE', '2027-11-18');
 
