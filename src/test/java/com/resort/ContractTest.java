@@ -65,7 +65,8 @@ class ContractTest {
         assertThreeFields(call("POST", "/api/members/1/membership", Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie));
         assertThreeFields(call("POST", "/api/members/1/renew", Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie));
         assertThreeFields(call("GET", "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", null, null));
-        assertThreeFields(call("PATCH", "/api/rooms/1/availability", Map.of(), staffCookie));
+        assertThreeFields(call("PATCH", "/api/rooms/1/availability",
+                Map.of("date", "2026-12-03", "status", "AVAILABLE", "price", 800), staffCookie));   // 契约 §4.1：date/status/price 必填
 
         assertThreeFields(call("GET", "/api/bookings/" + bookingNo + "?identityNumber=ID-CONTRACT-01", null, null));
         assertThreeFields(call("PATCH", "/api/bookings/" + bookingNo + "/extend",
