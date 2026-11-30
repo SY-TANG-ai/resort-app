@@ -1,9 +1,8 @@
 package com.resort.shared;
 
 /**
- * 房间。standardPrice 单位：元。
- * 与 sql/schema.sql 对应。空壳阶段 Controller 返回 Map，本类不参与序列化；
- * P1 接 Repository / JPA 时按 DS v3.0 补注解，字段名与 api-contract.md §2 保持一致。
+ * 房间（room 表）。Owner：成员 3。standardPrice 单位：元，整数；
+ * 某一天的实际售价以 room_availability.price 为准。
  */
 public class Room {
 

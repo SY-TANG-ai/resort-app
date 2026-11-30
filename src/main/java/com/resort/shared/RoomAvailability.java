@@ -1,21 +1,20 @@
 package com.resort.shared;
 
+import java.time.LocalDate;
+
 /**
- * 每房每天一行房态。status 取 RoomAvailabilityStatus 字面量。
- * 与 sql/schema.sql 对应。空壳阶段 Controller 返回 Map，本类不参与序列化；
- * P1 接 Repository / JPA 时按 DS v3.0 补注解，字段名与 api-contract.md §2 保持一致。
+ * 某间房某一天的房态和价格（room_availability 表，每房每天一行）。Owner：成员 3。
+ * status 只有 AVAILABLE / BLOCKED，由管理员设置（FR-16）；「被订走」不记在这里，只看 booking_night。
+ * price 单位：元，整数；这一天的价格覆盖 room.standard_price。
  */
 public class RoomAvailability {
 
-    private int roomId;
-    private String stayDate;
-    private String status;
-    private int price;
+    private final int roomId;
+    private final LocalDate stayDate;
+    private final RoomAvailabilityStatus status;
+    private final int price;
 
-    public RoomAvailability() {
-    }
-
-    public RoomAvailability(int roomId, String stayDate, String status, int price) {
+    public RoomAvailability(int roomId, LocalDate stayDate, RoomAvailabilityStatus status, int price) {
         this.roomId = roomId;
         this.stayDate = stayDate;
         this.status = status;
@@ -26,32 +25,19 @@ public class RoomAvailability {
         return roomId;
     }
 
-    public void setRoomId(int roomId) {
-        this.roomId = roomId;
-    }
-
-    public String getStayDate() {
+    public LocalDate getStayDate() {
         return stayDate;
     }
 
-    public void setStayDate(String stayDate) {
-        this.stayDate = stayDate;
-    }
-
-    public String getStatus() {
+    public RoomAvailabilityStatus getStatus() {
         return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
     }
 
     public int getPrice() {
         return price;
     }
 
-    public void setPrice(int price) {
-        this.price = price;
+    public boolean isSellable() {
+        return status == RoomAvailabilityStatus.AVAILABLE;
     }
-
 }

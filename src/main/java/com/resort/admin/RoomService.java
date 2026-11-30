@@ -1,27 +1,186 @@
 package com.resort.admin;
 
-import com.resort.web.StubFixtures;
+import com.resort.adapter.MailSender;
+import com.resort.adapter.MailTemplates;
+import com.resort.adapter.PmsInterface;
+import com.resort.admin.RoomDtos.RoomDayView;
+import com.resort.admin.RoomDtos.RoomOfferView;
+import com.resort.admin.RoomDtos.UpdateRoomResult;
+import com.resort.admin.RoomRepository.Conflict;
+import com.resort.admin.RoomRepository.RoomOffer;
+import com.resort.shared.ApiException;
+import com.resort.shared.ErrorCode;
+import com.resort.shared.MemberRepository;
+import com.resort.shared.PriceCalculator;
+import com.resort.shared.Room;
+import com.resort.shared.RoomAvailability;
+import com.resort.shared.RoomAvailabilityStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * 空壳：方法签名按 DS v3.0 §4.2 齐备，方法体只取 StubFixtures 占位数据。
- * P1 把 Map 入参换成强类型 DTO，按 api-contract.md §1.5 / §6 的口径填实现。
+ * 搜房和房态管理的全部业务规则（Owner：成员 3）。页面只调接口，不自己算会员价、不自己判断冲突。
+ *
+ *  - searchRooms（FR-01 / FR-11）：只返回住宿期内每晚都可售、且间数够的房型；价格逐晚相加，会员 9 折只打一次。
+ *  - updateRoom（FR-16 / FR-19 / FR-07）：改成 BLOCKED 且这天已经有人订时，第一次（confirmed=false）只返回受影响订单号、
+ *    不写库；管理员确认（confirmed=true）后才写库，然后给每位受影响客人发一封通知，并推送 PMS。
  */
 @Service
 public class RoomService {
 
-    /** C-07 · GET /api/rooms/search → RoomService.searchRooms */
-    public Object searchRooms(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
-        return StubFixtures.payload("C-07");
+    private static final Logger log = LoggerFactory.getLogger(RoomService.class);
+
+    /** 一次搜房 / 一次管理页查询最多覆盖的天数，防止一个请求扫上千天。 */
+    static final int MAX_SEARCH_NIGHTS = 60;
+    static final int MAX_GRID_DAYS = 31;
+
+    private final RoomRepository roomRepository;
+    private final MemberRepository memberRepository;
+    private final MailSender mailSender;
+    private final PmsInterface pmsInterface;
+    private final Clock clock;
+    private final PriceCalculator priceCalculator = new PriceCalculator();
+
+    public RoomService(RoomRepository roomRepository, MemberRepository memberRepository,
+                       MailSender mailSender, PmsInterface pmsInterface, Clock clock) {
+        this.roomRepository = roomRepository;
+        this.memberRepository = memberRepository;
+        this.mailSender = mailSender;
+        this.pmsInterface = pmsInterface;
+        this.clock = clock;
     }
 
-    /** C-08 · PATCH /api/rooms/{id}/availability → RoomService.updateRoom(..., confirmed) */
-    public Object updateRoom(Map<String, Object> request) {
-        // TODO(P1): 替换占位数据；失败路径抛 ApiException(ErrorCode.XXX)
-        return StubFixtures.payload("C-08");
+    // ------------------------------------------------------------------ C-07 搜房
+
+    /**
+     * @param optionalMemberId 已登录会员的 ID；没登录传 null。会员资格今天有效时 appliedPrice = memberPrice。
+     */
+    public List<RoomOfferView> searchRooms(LocalDate checkIn, LocalDate checkOut, int roomCount, Integer optionalMemberId) {
+        if (checkIn == null || checkOut == null || !checkOut.isAfter(checkIn)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "退房日期必须晚于入住日期");
+        }
+        if (roomCount < 1) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "房间数至少为 1");
+        }
+        long nights = ChronoUnit.DAYS.between(checkIn, checkOut);
+        if (nights > MAX_SEARCH_NIGHTS) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "一次最多预订 " + MAX_SEARCH_NIGHTS + " 晚，请缩短住宿日期");
+        }
+        boolean activeMember = isActiveMember(optionalMemberId);
+
+        List<RoomOfferView> result = new ArrayList<>();
+        for (RoomOffer offer : roomRepository.searchOffers(checkIn, checkOut)) {
+            if (offer.available() < roomCount) {
+                continue;   // 间数不够的房型订不了，不展示
+            }
+            int price = priceCalculator.orderTotal(offer.nightlyPrices(), 1, false);
+            int memberPrice = priceCalculator.orderTotal(offer.nightlyPrices(), 1, true);
+            result.add(new RoomOfferView(offer.roomType(), price, memberPrice,
+                    activeMember ? memberPrice : price, offer.available(), (int) nights));
+        }
+        return result;
     }
 
+    private boolean isActiveMember(Integer memberId) {
+        if (memberId == null) {
+            return false;
+        }
+        LocalDate today = LocalDate.now(clock);
+        return memberRepository.findById(memberId).map(member -> member.isActiveOn(today)).orElse(false);
+    }
+
+    // ------------------------------------------------------------------ C-08 改房态 / 价格
+
+    public UpdateRoomResult updateRoom(int roomId, LocalDate date, RoomAvailabilityStatus status, int price,
+                                       boolean confirmed) {
+        Room room = roomRepository.findRoom(roomId)
+                .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_ERROR, "房间 " + roomId + " 不存在"));
+        if (date.isBefore(LocalDate.now(clock))) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "不能修改今天以前的房态");
+        }
+
+        // 只有「改成不可用」才会和已有订单冲突；改价格不影响已下单的总价
+        List<Conflict> conflicts = status == RoomAvailabilityStatus.BLOCKED
+                ? roomRepository.findConflicts(roomId, date) : List.of();
+        List<String> affected = conflicts.stream().map(Conflict::bookingNumber).toList();
+
+        if (!conflicts.isEmpty() && !confirmed) {
+            // FR-19：先提醒管理员，什么都不写
+            return new UpdateRoomResult(affected, false, 0, 0);
+        }
+
+        writeAvailability(roomId, date, status, price);
+
+        int notified = 0;
+        int failed = 0;
+        for (Conflict conflict : conflicts) {
+            MailTemplates.Mail mail = MailTemplates.roomChange(conflict.guestName(), conflict.bookingNumber(),
+                    room.getRoomNumber(), date);
+            if (mailSender.send(conflict.guestEmail(), mail.subject(), mail.body())) {
+                notified++;
+            } else {
+                failed++;
+                log.warn("room-change notice FAILED booking={} room={} date={}", conflict.bookingNumber(), roomId, date);
+            }
+        }
+
+        try {
+            pmsInterface.pushRoomChange(roomId, date, status.name(), price);
+        } catch (RuntimeException e) {
+            log.warn("PMS push failed for room {} on {}: {}", roomId, date, e.getMessage());   // best-effort
+        }
+        return new UpdateRoomResult(affected, true, notified, failed);
+    }
+
+    /** 两个管理员同时给同一新日期插行时，后一个会撞主键；这时再按更新处理一次。 */
+    private void writeAvailability(int roomId, LocalDate date, RoomAvailabilityStatus status, int price) {
+        try {
+            roomRepository.upsertAvailability(roomId, date, status, price);
+        } catch (DuplicateKeyException e) {
+            roomRepository.upsertAvailability(roomId, date, status, price);
+        }
+    }
+
+    // ------------------------------------------------------------------ C-22 管理页房态表
+
+    /** [from, to] 内每间房每天的房态、价格和占用订单。没有房态行的日期 status = null（未开放）。 */
+    public List<RoomDayView> listRoomDays(LocalDate from, LocalDate to) {
+        if (from == null || to == null || to.isBefore(from)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "结束日期不能早于开始日期");
+        }
+        if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_GRID_DAYS) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "一次最多查看 " + MAX_GRID_DAYS + " 天");
+        }
+        Map<String, RoomAvailability> availability = new HashMap<>();
+        for (RoomAvailability day : roomRepository.listAvailability(from, to)) {
+            availability.put(day.getRoomId() + "|" + day.getStayDate(), day);
+        }
+        Map<String, String> occupied = new HashMap<>();
+        for (Object[] row : roomRepository.listOccupancy(from, to)) {
+            occupied.put(row[0] + "|" + row[1], (String) row[2]);
+        }
+
+        List<RoomDayView> days = new ArrayList<>();
+        for (Room room : roomRepository.listRooms()) {
+            for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+                String key = room.getRoomId() + "|" + date;
+                RoomAvailability day = availability.get(key);
+                days.add(new RoomDayView(room.getRoomId(), room.getRoomNumber(), room.getRoomType(), date,
+                        day == null ? null : day.getStatus().name(),
+                        day == null ? null : day.getPrice(),
+                        occupied.get(key)));
+            }
+        }
+        return days;
+    }
 }

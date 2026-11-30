@@ -1,6 +1,10 @@
 package com.resort.admin;
 
+import com.resort.shared.Room;
+import com.resort.shared.RoomAvailability;
+import com.resort.shared.RoomAvailabilityStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Date;
@@ -8,15 +12,41 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 /**
- * ⚠ 越界补齐（非本人职责）：本文件按契约 §3 属 Management 域（`admin` 包，写 RoomService 的人）。
- * 成员 2 在开发阶段 B 的 C-09 下单需要「按房型取可订房间 + 取逐晚价格」，故只补这两个只读查询。
- * 搜房口径 `available`（COUNT(DISTINCT room_id)）与房态写入仍由 Management 域同学实现，本类不改口径。
- * 此越界不记入开发日志。
+ * room / room_availability 的全部 SQL（Owner：成员 3）。
+ *
+ * 口径（契约 §1.5）：
+ *  - 一间房某晚「可售」= room_availability 有这一晚且 status='AVAILABLE'，并且 booking_night 没有该房该晚的行。
+ *    BLOCKED 和已被订走都不可售；没有房态行的日期也不可售（管理员没开放）。
+ *  - 房间按 room_id 从小到大分配，保证结果确定。
+ *
+ * findAvailableRoomIds / findNightlyPrices / isRoomAvailableForNight 三个方法由成员 2 在开发阶段 B 先行补上
+ * （下单、延住要用），签名和口径保持不变，BookingService 直接调用它们。
  */
 @Repository
 public class RoomRepository {
+
+    /** 会和房态变更冲突的订单状态：还会住进来的订单。CHECKED_OUT / CANCELLED 不算冲突。 */
+    private static final String ACTIVE_BOOKING_STATUSES = "'RESERVED', 'CHECKED_IN'";
+
+    private static final RowMapper<Room> ROOM_MAPPER = (rs, rowNum) -> new Room(
+            rs.getInt("room_id"), rs.getString("room_number"), rs.getString("room_type"),
+            rs.getInt("capacity"), rs.getInt("standard_price"));
+
+    private static final RowMapper<RoomAvailability> AVAILABILITY_MAPPER = (rs, rowNum) -> new RoomAvailability(
+            rs.getInt("room_id"), rs.getDate("stay_date").toLocalDate(),
+            RoomAvailabilityStatus.valueOf(rs.getString("status")), rs.getInt("price"));
+
+    /** 搜房结果的一行：某房型在整个住宿期内可售的间数，以及逐晚标准价。 */
+    public record RoomOffer(String roomType, int available, List<Integer> nightlyPrices) {
+    }
+
+    /** 和某房某天房态变更冲突的订单，以及要通知的客人（FR-07 / FR-19）。 */
+    public record Conflict(String bookingNumber, String guestName, String guestEmail,
+                           LocalDate checkIn, LocalDate checkOut) {
+    }
 
     private final JdbcTemplate jdbc;
 
@@ -24,10 +54,49 @@ public class RoomRepository {
         this.jdbc = jdbc;
     }
 
+    // ------------------------------------------------------------------ 房间
+
+    public List<Room> listRooms() {
+        return jdbc.query("SELECT room_id, room_number, room_type, capacity, standard_price FROM room ORDER BY room_id",
+                ROOM_MAPPER);
+    }
+
+    public Optional<Room> findRoom(int roomId) {
+        return jdbc.query("SELECT room_id, room_number, room_type, capacity, standard_price FROM room WHERE room_id = ?",
+                ROOM_MAPPER, roomId).stream().findFirst();
+    }
+
+    /** 所有房型，按名字排序（搜房结果顺序固定）。 */
+    public List<String> listRoomTypes() {
+        return jdbc.queryForList("SELECT DISTINCT room_type FROM room ORDER BY room_type", String.class);
+    }
+
+    // ------------------------------------------------------------------ 搜房（FR-01）
+
     /**
-     * 该房型在 [checkIn, checkOut) 内**每一晚**都可订的房间，按 room_id 从小到大（契约 §1.5 第 7 条，
-     * 保证测试结果确定）。口径：每一晚在 room_availability 都有 status='AVAILABLE' 的行，
-     * 且这些日期上 booking_night 里没有该房间的行（「被订走」只记在 booking_night）。
+     * 每个房型在 [checkIn, checkOut) 内每一晚都可售的间数和逐晚标准价。
+     * 某房型一间都没有、或某晚没有价格的，不出现在结果里。
+     */
+    public List<RoomOffer> searchOffers(LocalDate checkIn, LocalDate checkOut) {
+        List<RoomOffer> offers = new ArrayList<>();
+        for (String roomType : listRoomTypes()) {
+            int available = findAvailableRoomIds(roomType, checkIn, checkOut).size();
+            if (available == 0) {
+                continue;
+            }
+            List<Integer> prices = findNightlyPrices(roomType, checkIn, checkOut);
+            if (prices.isEmpty()) {
+                continue;
+            }
+            offers.add(new RoomOffer(roomType, available, prices));
+        }
+        return offers;
+    }
+
+    /**
+     * 该房型在 [checkIn, checkOut) 内**每一晚**都可订的房间，按 room_id 从小到大（契约 §1.5 第 7 条）。
+     * 口径：每一晚在 room_availability 都有 status='AVAILABLE' 的行，且这些日期上 booking_night 里没有该房间的行。
+     * （DS 里写作 lockAvailableRoomIds；真正防并发的是 booking_night 唯一键，这里只是选房。）
      */
     public List<Integer> findAvailableRoomIds(String roomType, LocalDate checkIn, LocalDate checkOut) {
         List<LocalDate> nights = nightsOf(checkIn, checkOut);
@@ -80,8 +149,63 @@ public class RoomRepository {
         return available != null && available > 0 && (occupied == null || occupied == 0);
     }
 
+    // ------------------------------------------------------------------ 房态管理（FR-16 / FR-19）
+
+    public Optional<RoomAvailability> findAvailability(int roomId, LocalDate date) {
+        return jdbc.query("SELECT room_id, stay_date, status, price FROM room_availability "
+                + "WHERE room_id = ? AND stay_date = ?", AVAILABILITY_MAPPER, roomId, Date.valueOf(date))
+                .stream().findFirst();
+    }
+
+    /** 管理页用：[from, to] 内所有房间的房态，按房间、日期排序。 */
+    public List<RoomAvailability> listAvailability(LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT room_id, stay_date, status, price FROM room_availability "
+                        + "WHERE stay_date >= ? AND stay_date <= ? ORDER BY room_id, stay_date",
+                AVAILABILITY_MAPPER, Date.valueOf(from), Date.valueOf(to));
+    }
+
+    /** 管理页用：[from, to] 内每间房每晚被哪张订单占用（只算 RESERVED / CHECKED_IN）。 */
+    public List<Object[]> listOccupancy(LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT bn.room_id, bn.stay_date, b.booking_number FROM booking_night bn "
+                        + "JOIN booking b ON b.booking_id = bn.booking_id "
+                        + "WHERE bn.stay_date >= ? AND bn.stay_date <= ? AND b.status IN (" + ACTIVE_BOOKING_STATUSES + ") "
+                        + "ORDER BY bn.room_id, bn.stay_date",
+                (rs, rowNum) -> new Object[]{rs.getInt(1), rs.getDate(2).toLocalDate(), rs.getString(3)},
+                Date.valueOf(from), Date.valueOf(to));
+    }
+
+    /**
+     * 这间房这一晚已经被哪些还会住进来的订单占用（RESERVED / CHECKED_IN），按订单号排序。
+     * 这就是 FR-19 要提醒管理员的「受影响订单」，同时带出 FR-07 要通知的客人。
+     */
+    public List<Conflict> findConflicts(int roomId, LocalDate date) {
+        return jdbc.query("SELECT b.booking_number, g.name, g.email, b.check_in, b.check_out "
+                        + "FROM booking_night bn "
+                        + "JOIN booking b ON b.booking_id = bn.booking_id "
+                        + "JOIN guest g ON g.guest_id = b.guest_id "
+                        + "WHERE bn.room_id = ? AND bn.stay_date = ? AND b.status IN (" + ACTIVE_BOOKING_STATUSES + ") "
+                        + "ORDER BY b.booking_number",
+                (rs, rowNum) -> new Conflict(rs.getString(1), rs.getString(2), rs.getString(3),
+                        rs.getDate(4).toLocalDate(), rs.getDate(5).toLocalDate()),
+                roomId, Date.valueOf(date));
+    }
+
+    /**
+     * 写入某房某天的房态和价格：有这一天的行就更新，没有就插入。
+     * 先 UPDATE 再 INSERT，H2 和 MySQL 写法一致（不依赖 MySQL 专有的 ON DUPLICATE KEY UPDATE）。
+     * 调用方（RoomService.updateRoom）在事务里调用。
+     */
+    public void upsertAvailability(int roomId, LocalDate date, RoomAvailabilityStatus status, int price) {
+        int updated = jdbc.update("UPDATE room_availability SET status = ?, price = ? WHERE room_id = ? AND stay_date = ?",
+                status.name(), price, roomId, Date.valueOf(date));
+        if (updated == 0) {
+            jdbc.update("INSERT INTO room_availability (room_id, stay_date, status, price) VALUES (?, ?, ?, ?)",
+                    roomId, Date.valueOf(date), status.name(), price);
+        }
+    }
+
     /** [checkIn, checkOut) 的每一晚；checkOut 当天不算（退房日不占房晚）。 */
-    private static List<LocalDate> nightsOf(LocalDate checkIn, LocalDate checkOut) {
+    static List<LocalDate> nightsOf(LocalDate checkIn, LocalDate checkOut) {
         List<LocalDate> nights = new ArrayList<>();
         if (checkIn == null || checkOut == null) {
             return nights;
