@@ -1,0 +1,286 @@
+/*
+ * 全站样式（Owner：成员 3）。客人页、会员页、管理页、帮助页共用这一份。
+ *
+ * 可访问性要求（DS-UI-05 ~ 08）在这里统一落实：
+ *  - 状态一律「文字 + 颜色」，颜色只是辅助（.status-*）；
+ *  - 键盘焦点清楚可见（:focus-visible 3px 外框）；
+ *  - 按钮、输入框、链接按钮至少 44 × 44 px，方便触屏；
+ *  - 尺寸用 rem / %，浏览器放大到 200% 时内容换行而不是被裁掉，表格可以横向滚动；
+ *  - .sr-only 给只给读屏软件看的文字用。
+ */
+
+:root {
+    --text: #1f2933;
+    --muted: #52606d;
+    --bg: #ffffff;
+    --panel: #f5f7fa;
+    --border: #9aa5b1;
+    --primary: #0b5cad;
+    --primary-dark: #08427d;
+    --focus: #f0b429;
+    --ok-bg: #e3f9e5;
+    --ok-text: #0e5e2a;
+    --warn-bg: #fff3c4;
+    --warn-text: #7a4b00;
+    --bad-bg: #ffe3e3;
+    --bad-text: #8a1c1c;
+    --info-bg: #e6f0ff;
+    --info-text: #0b3d7a;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    font-size: 100%;               /* 跟随浏览器字号设置 */
+}
+
+body {
+    margin: 0;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 1rem;
+    line-height: 1.6;
+    color: var(--text);
+    background: var(--bg);
+}
+
+header,
+main,
+footer {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 0.75rem 1rem;
+}
+
+header {
+    border-bottom: 1px solid var(--border);
+}
+
+header nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    align-items: center;
+}
+
+h1 { font-size: 1.6rem; margin: 0.5rem 0; }
+h2 { font-size: 1.3rem; margin: 1.5rem 0 0.5rem; }
+h3 { font-size: 1.1rem; margin: 1rem 0 0.5rem; }
+
+a {
+    color: var(--primary);
+}
+
+a:hover {
+    color: var(--primary-dark);
+}
+
+/* ---------- 焦点：键盘用户一定看得见 ---------- */
+
+:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+}
+
+/* ---------- 表单与按钮：至少 44px ---------- */
+
+label {
+    display: block;
+    font-weight: 600;
+    margin: 0.5rem 0 0.25rem;
+}
+
+input,
+select,
+textarea,
+button {
+    font: inherit;
+    min-height: 44px;
+}
+
+input,
+select,
+textarea {
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    max-width: 100%;
+}
+
+button,
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 0.4rem 1rem;
+    border: 1px solid var(--primary);
+    border-radius: 4px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+button:hover,
+.button:hover {
+    background: var(--primary-dark);
+}
+
+button.secondary {
+    background: #fff;
+    color: var(--primary);
+}
+
+button.danger {
+    background: var(--bad-text);
+    border-color: var(--bad-text);
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.field-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: flex-end;
+}
+
+.field-row > div {
+    min-width: 10rem;
+}
+
+.help-text {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin: 0.25rem 0;
+}
+
+/* ---------- 面板、消息 ---------- */
+
+.panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem;
+    margin: 1rem 0;
+}
+
+.message {
+    border-left: 6px solid var(--border);
+    padding: 0.6rem 0.8rem;
+    margin: 0.75rem 0;
+    background: var(--panel);
+}
+
+.message:empty {
+    display: none;
+}
+
+.message.ok { border-color: var(--ok-text); background: var(--ok-bg); color: var(--ok-text); }
+.message.warn { border-color: var(--warn-text); background: var(--warn-bg); color: var(--warn-text); }
+.message.error { border-color: var(--bad-text); background: var(--bad-bg); color: var(--bad-text); }
+
+/* ---------- 状态：文字 + 颜色 ---------- */
+
+.status {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+}
+
+.status-available,
+.status-checked_in { background: var(--ok-bg); color: var(--ok-text); }
+.status-reserved,
+.status-booked { background: var(--info-bg); color: var(--info-text); }
+.status-blocked,
+.status-cancelled { background: var(--bad-bg); color: var(--bad-text); }
+.status-closed,
+.status-checked_out { background: var(--panel); color: var(--muted); }
+
+/* ---------- 表格：放大后横向滚动，不裁内容 ---------- */
+
+.table-wrap {
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+table {
+    border-collapse: collapse;
+    min-width: 100%;
+}
+
+th,
+td {
+    border: 1px solid var(--border);
+    padding: 0.4rem 0.6rem;
+    text-align: left;
+    vertical-align: top;
+}
+
+thead th {
+    background: var(--panel);
+}
+
+caption {
+    text-align: left;
+    font-weight: 600;
+    padding: 0.25rem 0;
+}
+
+td.cell button {
+    width: 100%;
+    background: transparent;
+    color: var(--text);
+    border-color: transparent;
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+td.cell button:hover {
+    background: var(--panel);
+}
+
+/* ---------- 只给读屏软件 ---------- */
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.skip-link {
+    position: absolute;
+    left: -9999px;
+}
+
+.skip-link:focus {
+    left: 1rem;
+    top: 0.5rem;
+    background: #fff;
+    padding: 0.5rem;
+    z-index: 10;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition: none !important;
+        animation: none !important;
+    }
+}

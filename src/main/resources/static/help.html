@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帮助 · Holiday Resort Booking System</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#help-main">跳到主要内容</a>
+<header>
+  <h1>帮助</h1>
+  <nav aria-label="帮助目录">
+    <a href="/index.html">返回首页</a>
+    <a href="#search">搜房与预订</a>
+    <a href="#pay">付款</a>
+    <a href="#order">查单与取消</a>
+    <a href="#member">会员</a>
+    <a href="#staff">管理员</a>
+    <a href="#access">键盘与放大</a>
+  </nav>
+</header>
+
+<main id="help-main">
+  <section id="search" aria-labelledby="h-search">
+    <h2 id="h-search">搜房与预订</h2>
+    <ol>
+      <li>选择入住日期、退房日期和房间数，点「搜索」。退房日期必须晚于入住日期。</li>
+      <li>结果里的「原价」和「会员价」都是<strong>一间房住满整段日期</strong>的价格；会员价是原价的 90%。</li>
+      <li>页面每 2.5 秒自动刷新一次房态。如果某个房型刚被订完，它会从列表里消失。</li>
+      <li>点「预订」，填写姓名、证件号、电话和邮箱。提交后会得到一个<strong>订单号</strong>，请记下来。</li>
+    </ol>
+  </section>
+
+  <section id="pay" aria-labelledby="h-pay">
+    <h2 id="h-pay">付款</h2>
+    <ul>
+      <li>目前只支持<strong>支付宝</strong>。</li>
+      <li>请在下单后 <strong>15 分钟内</strong>付款，页面上有倒计时。超过 15 分钟未付款，订单会被自动取消，房间重新开放。</li>
+      <li>付款金额必须和页面显示的金额完全一致，否则付款会被拒绝，订单保持「已预订」，可以重新付款。</li>
+    </ul>
+  </section>
+
+  <section id="order" aria-labelledby="h-order">
+    <h2 id="h-order">查单与取消</h2>
+    <ul>
+      <li>在「我的订单」输入订单号和证件号即可查看状态。两项都要填对才能查到，这是为了保护您的信息。</li>
+      <li>「已预订」状态的订单可以自己取消。已入住、已退房的订单请联系前台。</li>
+      <li>入住前一天上午 9 点，系统会给您的邮箱发一封入住提醒。</li>
+      <li>如果您订的房间因度假村安排无法提供，会收到「房态变更通知」邮件，工作人员会联系您更换房间或退款。</li>
+    </ul>
+  </section>
+
+  <section id="member" aria-labelledby="h-member">
+    <h2 id="h-member">会员</h2>
+    <ul>
+      <li>注册后购买会员（月卡或年卡），会员有效期内订房享受 9 折。</li>
+      <li>付款成功后不用重新登录，几秒内页面就会显示会员价。</li>
+      <li>提前续费会从原到期日往后延，剩余天数不会浪费。</li>
+      <li>连续输错 5 次密码后，可以申请重置密码，临时密码会发到注册邮箱。</li>
+    </ul>
+  </section>
+
+  <section id="staff" aria-labelledby="h-staff">
+    <h2 id="h-staff">管理员</h2>
+    <ol>
+      <li>打开 <a href="/admin.html">管理端</a>，用管理员账号登录。</li>
+      <li><strong>改房态 / 价格：</strong>在房态表里点某间房某一天的格子，选择「可售」或「不可售」并填当天价格，点「保存」。</li>
+      <li><strong>有人预订的日期改成不可售：</strong>系统会先列出受影响的订单，房态<strong>还没有修改</strong>。确认无误后点「确认修改并通知客人」，系统会给这些客人各发一封通知邮件。之后请联系客人，按需要办理退款或取消。</li>
+      <li><strong>订单处理：</strong>在订单列表点「选择」，然后可以改住宿状态（已入住 / 已退房 / 已取消）、延住（选新的退房日期）或退款（金额不能超过已付金额）。</li>
+      <li>延住时如果新增日期的房间已被占用，延住不会生效，原退房日期保持不变。</li>
+    </ol>
+  </section>
+
+  <section id="access" aria-labelledby="h-access">
+    <h2 id="h-access">键盘与放大</h2>
+    <ul>
+      <li>所有操作都可以只用键盘完成：<kbd>Tab</kbd> 移到下一个按钮或输入框，<kbd>Shift</kbd> + <kbd>Tab</kbd> 回到上一个，<kbd>Enter</kbd> 或空格键点按钮。当前位置会显示黄色外框。</li>
+      <li>浏览器放大到 200%（<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>+</kbd>）时内容会自动换行，宽表格可以左右滚动。</li>
+      <li>状态都同时用文字和颜色表示，例如「可售」「不可售」「已预订」，不需要分辨颜色。</li>
+      <li>操作结果会显示在页面顶部的提示区，读屏软件会自动朗读。</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p class="help-text">仍有问题？请联系度假村前台。</p>
+</footer>
+</body>
+</html>
