@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * dev 的支付空壳：不连支付宝，不发真实网络请求。
  *
- * 开发指南 §2.3 要求「结果可配置但必须可重复」，所以这里不再从 StubFixtures 取数，
+ * 开发指南 §2.3 要求「结果可配置但必须可重复」，所以这里不依赖任何占位数据，
  * 而是固定返回「已支付」。
  *
  * 与 {@link AlipayPaymentGateway} 的分工靠 profile 区分（DS-EXT-01/02）：
@@ -40,6 +40,12 @@ public class StubPaymentGateway implements PaymentGateway {
     }
 
     @Override
+    public Object refund(int paymentId, int amount) {
+        // dev 退款一律成功；真实实现以 alipay.trade.refund 的 code=10000 为准
+        return refundReceipt(paymentId, amount);
+    }
+
+    @Override
     public boolean verifyNotification(Map<String, String> params) {
         return params != null && DEV_VALID_SIGN.equals(params.get("sign"));
     }
@@ -48,6 +54,14 @@ public class StubPaymentGateway implements PaymentGateway {
         Map<String, Object> receipt = new LinkedHashMap<String, Object>();
         receipt.put("paymentId", paymentId);
         receipt.put("processed", true);
+        receipt.put("amount", amount);
+        return receipt;
+    }
+
+    private static Map<String, Object> refundReceipt(int paymentId, int amount) {
+        Map<String, Object> receipt = new LinkedHashMap<String, Object>();
+        receipt.put("paymentId", paymentId);
+        receipt.put("refunded", true);
         receipt.put("amount", amount);
         return receipt;
     }

@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @JdbcTest
 @ActiveProfiles("test")
-@Import({BookingRepository.class, RoomRepository.class, GuestRepository.class})
+@Import({BookingRepository.class, RoomRepository.class, GuestRepository.class, com.resort.shared.BookingNumberProtection.class})
 @Sql(scripts = "classpath:db/schema.sql")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class BookingRepositoryTest {
@@ -97,19 +97,20 @@ class BookingRepositoryTest {
         givenAvailability(1, N2, 800);
         int guestId = givenGuest("ID-A");
 
-        int bookingId = bookingRepository.nextId();
-        Booking booking = booking(bookingId, "R20261201001", guestId, N1, N3);
+        Booking booking = booking("R20261201001", guestId, N1, N3);
 
         inNewTransaction(() -> {
             bookingRepository.insertBooking(booking);
-            bookingRepository.insertNights(List.of(new BookingNight(bookingId, 1, N1), new BookingNight(bookingId, 1, N2)));
+            bookingRepository.insertNights(List.of(new BookingNight(booking.getBookingId(), 1, N1), new BookingNight(booking.getBookingId(), 1, N2)));
             return null;
         });
+        int bookingId = booking.getBookingId();
 
         assertTrue(bookingRepository.findByNumber("R20261201001").isPresent(), "booking 行必须写入");
         assertEquals(List.of(N1, N2), stayDatesOf(bookingId), "两晚房晚必须与入住区间一致");
         assertEquals(List.of(1), bookingRepository.findDistinctRoomIds(bookingId), "订单占用的房间可反查");
-        assertEquals(1, bookingRepository.countByNumberPrefix("R20261201"), "订单号当天序号从 1 开始");
+        assertTrue(jdbc.queryForObject("SELECT booking_number_encrypted FROM booking WHERE booking_id = ?",
+                String.class, booking.getBookingId()).length() > "R20261201001".length());
         assertTrue(guestRepository.findByIdentityNumber("ID-A").isPresent(), "下单时同期写入的 guest 必须存在");
     }
 
@@ -122,22 +123,23 @@ class BookingRepositoryTest {
         int guestA = givenGuest("ID-A");
         int guestB = givenGuest("ID-B");
 
-        int firstId = bookingRepository.nextId();
+        Booking first = booking("R-FIRST", guestA, N1, N3);
         inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(firstId, "R-FIRST", guestA, N1, N3));
-            bookingRepository.insertNights(List.of(new BookingNight(firstId, 1, N1), new BookingNight(firstId, 1, N2)));
+            bookingRepository.insertBooking(first);
+            bookingRepository.insertNights(List.of(new BookingNight(first.getBookingId(), 1, N1), new BookingNight(first.getBookingId(), 1, N2)));
             return null;
         });
+        int firstId = first.getBookingId();
 
-        int secondId = bookingRepository.nextId();
+        Booking second = booking("R-SECOND", guestB, N1, N3);
         assertThrows(DuplicateKeyException.class, () -> inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(secondId, "R-SECOND", guestB, N1, N3));
-            bookingRepository.insertNights(List.of(new BookingNight(secondId, 1, N1)));
+            bookingRepository.insertBooking(second);
+            bookingRepository.insertNights(List.of(new BookingNight(second.getBookingId(), 1, N1)));
             return null;
         }), "同一房晚第二次占用必须由唯一键拒绝");
 
         assertTrue(bookingRepository.findByNumber("R-SECOND").isEmpty(), "冲突订单必须整单回滚，booking 行不能留下");
-        assertEquals(0, nightsOf(secondId), "冲突订单不能留下任何房晚");
+        assertEquals(0, nightsOf(second.getBookingId()), "冲突订单不能留下任何房晚");
         assertEquals(2, nightsOf(firstId), "先到的订单不受影响");
     }
 
@@ -148,12 +150,13 @@ class BookingRepositoryTest {
         givenAvailability(1, N1, 800);
         int guestId = givenGuest("ID-A");
 
-        int bookingId = bookingRepository.nextId();
+        Booking booking = booking("R-CANCEL", guestId, N1, N2);
         inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(bookingId, "R-CANCEL", guestId, N1, N2));
-            bookingRepository.insertNights(List.of(new BookingNight(bookingId, 1, N1)));
+            bookingRepository.insertBooking(booking);
+            bookingRepository.insertNights(List.of(new BookingNight(booking.getBookingId(), 1, N1)));
             return null;
         });
+        int bookingId = booking.getBookingId();
         assertFalse(roomRepository.isRoomAvailableForNight(1, N1), "占用期间该房该晚不可订");
 
         inNewTransaction(() -> {
@@ -166,10 +169,10 @@ class BookingRepositoryTest {
         assertEquals(BookingStatus.CANCELLED, bookingRepository.findByNumber("R-CANCEL").orElseThrow().getStatus());
         assertTrue(roomRepository.isRoomAvailableForNight(1, N1), "释放后该房该晚重新可订");
 
-        int reopenedId = bookingRepository.nextId();
+        Booking reopened = booking("R-REOPEN", guestId, N1, N2);
         inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(reopenedId, "R-REOPEN", guestId, N1, N2));
-            bookingRepository.insertNights(List.of(new BookingNight(reopenedId, 1, N1)));
+            bookingRepository.insertBooking(reopened);
+            bookingRepository.insertNights(List.of(new BookingNight(reopened.getBookingId(), 1, N1)));
             return null;
         });
         assertEquals(1, countNightsFor(1, N1), "释放后的房晚可以被新订单占用");
@@ -184,18 +187,19 @@ class BookingRepositoryTest {
         int guestA = givenGuest("ID-A");
         int guestB = givenGuest("ID-B");
 
-        int stayingId = bookingRepository.nextId();
+        Booking staying = booking("R-STAY", guestA, N1, N2);   // [12-01, 12-02)
         inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(stayingId, "R-STAY", guestA, N1, N2));   // [12-01, 12-02)
-            bookingRepository.insertNights(List.of(new BookingNight(stayingId, 1, N1)));
+            bookingRepository.insertBooking(staying);
+            bookingRepository.insertNights(List.of(new BookingNight(staying.getBookingId(), 1, N1)));
             return null;
         });
+        int stayingId = staying.getBookingId();
 
         // 另一单已占住 12-02，延住到 12-03 需要新增 12-02，必然冲突
-        int blockerId = bookingRepository.nextId();
+        Booking blocker = booking("R-BLOCK", guestB, N2, N3);
         inNewTransaction(() -> {
-            bookingRepository.insertBooking(booking(blockerId, "R-BLOCK", guestB, N2, N3));
-            bookingRepository.insertNights(List.of(new BookingNight(blockerId, 1, N2)));
+            bookingRepository.insertBooking(blocker);
+            bookingRepository.insertNights(List.of(new BookingNight(blocker.getBookingId(), 1, N2)));
             return null;
         });
 
@@ -218,12 +222,11 @@ class BookingRepositoryTest {
         int guestA = givenGuest("ID-A");
         int guestB = givenGuest("ID-B");
 
-        // 两单用不同主键与订单号，冲突面只留在 booking_night(room_id, stay_date)，这样失败的成因只能是 NFR-04
-        int firstId = bookingRepository.nextId();
-        int secondId = firstId + 1;
+        // 两单用不同订单号，主键在各自事务里自增；冲突面只留在 booking_night(room_id, stay_date)，
+        // 这样失败的成因只能是 NFR-04，而不会是订单号或主键重复。
         List<Booking> racers = List.of(
-                booking(firstId, "R-RACE-A", guestA, N1, N2),
-                booking(secondId, "R-RACE-B", guestB, N1, N2));
+                booking("R-RACE-A", guestA, N1, N2),
+                booking("R-RACE-B", guestB, N1, N2));
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch startGate = new CountDownLatch(1);   // 同步起跑栅栏，不用 Thread.sleep 猜时序
@@ -270,8 +273,8 @@ class BookingRepositoryTest {
         return template.execute(status -> body.get());
     }
 
-    private Booking booking(int bookingId, String number, int guestId, LocalDate checkIn, LocalDate checkOut) {
-        return new Booking(bookingId, number, guestId, "Deluxe", checkIn, checkOut, 1, "WEB", "",
+    private Booking booking(String number, int guestId, LocalDate checkIn, LocalDate checkOut) {
+        return new Booking(0, number, guestId, "Deluxe", checkIn, checkOut, 1, "WEB", "",
                 800, BookingStatus.RESERVED, CREATED_AT);
     }
 

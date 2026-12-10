@@ -12,6 +12,7 @@ DELETE FROM booking_night;
 DELETE FROM booking;
 DELETE FROM member;
 DELETE FROM guest;
+DELETE FROM room_type_daily_rate;
 DELETE FROM room_availability;
 DELETE FROM room;
 
@@ -45,10 +46,12 @@ INSERT INTO member (guest_id, email, password_hash, failed_logins, membership_st
   (1, 'rose@example.com', '$2a$10$hTXzVnv87v0.YC6TVXG8kuZSQP0QgtFCznSBdg8FZgZ/kSCmwwCry', 0, 'ACTIVE', '2027-11-18');
 
 -- R20261118001：2 晚 × 800 × 0.9 = 1440（会员价，见契约 §1.5 计价口径）
-INSERT INTO booking (booking_id, booking_number, guest_id, room_type, check_in, check_out,
+INSERT INTO booking (booking_id, guest_id, room_type, check_in, check_out,
                      room_count, source, special_requests, total, status, created_at) VALUES
-  (1, 'R20261118001', 1, 'Deluxe',   '2026-12-01', '2026-12-03', 1, 'WEB', '', 1440, 'RESERVED',    '2026-11-18 10:00:00'),
-  (2, 'R20261118002', 2, 'Standard', '2026-12-05', '2026-12-06', 1, 'WEB', '', 500,  'CHECKED_OUT', '2026-11-18 11:00:00');
+  (1, 1, 'Deluxe',   '2026-12-01', '2026-12-03', 1, 'WEB', '', 1440, 'RESERVED',    '2026-11-18 10:00:00'),
+  (2, 2, 'Standard', '2026-12-05', '2026-12-06', 1, 'WEB', '', 500,  'CHECKED_OUT', '2026-11-18 11:00:00');
+
+INSERT INTO booking_number_import VALUES (1, 'R20261118001'), (2, 'R20261118002');
 
 INSERT INTO booking_night (booking_id, room_id, stay_date) VALUES
   (1, 1, '2026-12-01'),

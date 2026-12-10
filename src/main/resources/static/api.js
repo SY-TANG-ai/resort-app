@@ -29,7 +29,7 @@ window.ResortApi = (function () {
             response = await fetch(path, init);
         } catch (e) {
             // 网络断了 / 服务没起来：也归一成同一形状，页面只认 ok/data/error
-            return { ok: false, data: null, error: { code: 'NETWORK_ERROR', message: '无法连接服务器，请稍后重试' } };
+            return { ok: false, data: null, error: { code: 'NETWORK_ERROR', message: 'Could not connect to the server' } };
         }
 
         var envelope;
@@ -38,7 +38,7 @@ window.ResortApi = (function () {
         } catch (e) {
             return {
                 ok: false, data: null,
-                error: { code: 'INTERNAL_ERROR', message: '服务返回了无法识别的响应（HTTP ' + response.status + '）' }
+                error: { code: 'INTERNAL_ERROR', message: 'Unexpected server response (HTTP ' + response.status + ')' }
             };
         }
 
@@ -46,7 +46,7 @@ window.ResortApi = (function () {
         if (typeof envelope.ok !== 'boolean') {
             envelope.ok = false;
             envelope.data = envelope.data === undefined ? null : envelope.data;
-            envelope.error = envelope.error || { code: 'INTERNAL_ERROR', message: '响应格式不正确' };
+            envelope.error = envelope.error || { code: 'INTERNAL_ERROR', message: 'Unexpected response format' };
         }
         return envelope;
     }
@@ -57,11 +57,39 @@ window.ResortApi = (function () {
     }
 
     /** 给页面用的文案：契约要求包含「发生了什么 + 操作是否生效 + 下一步」（阶段 D 细化）。 */
+    var errorMessages = {
+        AMOUNT_MISMATCH: 'The payment amount does not match the total',
+        INVALID_PAYMENT_METHOD: 'This payment method is unavailable',
+        QUOTE_CHANGED: 'The price changed. Review the updated total before paying',
+        ROOM_UNAVAILABLE: 'The room is unavailable for the selected dates',
+        BOOKING_NOT_FOUND: 'Booking not found',
+        MEMBER_NOT_FOUND: 'Member account not found',
+        ALREADY_MEMBER: 'Your membership is already active',
+        NOT_MEMBER: 'An active membership is required',
+        DUPLICATE_EMAIL: 'This email is already registered',
+        INVALID_CREDENTIALS: 'Incorrect username, email or password',
+        EMAIL_NOT_VERIFIED: 'Verify your email before signing in',
+        INVALID_ACCOUNT_CODE: 'The email code is invalid or expired',
+        NOT_LOGGED_IN: 'Sign-in is required',
+        NOT_STAFF: 'Staff sign-in is required',
+        ROOM_CONFLICT: 'The requested dates conflict with an existing booking',
+        CONFIRMATION_REQUIRED: 'Confirmation is required',
+        PAYMENT_NOT_ALLOWED: 'This booking is not awaiting payment or its payment window has expired',
+        PAYMENT_NOT_FOUND: 'Payment record not found',
+        REFUND_NOT_ALLOWED: 'This payment is not eligible for a refund',
+        BOOKING_NOT_CANCELLABLE: 'This booking cannot be cancelled',
+        VALIDATION_ERROR: 'Some of the information entered is invalid',
+        NOT_FOUND: 'The requested resource was not found',
+        METHOD_NOT_ALLOWED: 'The requested operation is unavailable',
+        NETWORK_ERROR: 'Could not connect to the server',
+        INTERNAL_ERROR: 'The server could not complete the request'
+    };
+
     function errorText(envelope, fallback) {
-        if (envelope && envelope.error && envelope.error.message) {
-            return envelope.error.message;
-        }
-        return fallback || '操作失败，请稍后重试';
+        var code = envelope && envelope.error && envelope.error.code;
+        return Object.hasOwn(errorMessages, code)
+            ? errorMessages[code]
+            : (fallback || 'The request could not be completed');
     }
 
     /* ---- 冻结的公共调用方式：一个方法 = 契约 §4 的一条端点 ---- */
@@ -80,21 +108,14 @@ window.ResortApi = (function () {
     }
 
     /** C-10 查单：订单号 + 证件号必须同时给。 */
-    function getBooking(bookingNo, identityNumber) {
-        return request('GET', '/api/bookings/' + encodeURIComponent(bookingNo)
-            + '?identityNumber=' + encodeURIComponent(identityNumber));
+
+    function getBooking(bookingNo) {
+        return request('GET', '/api/bookings/' + encodeURIComponent(bookingNo));
     }
 
     /** C-11 取消订单。 */
-    function cancelBooking(bookingNo, identityNumber) {
-        return request('POST', '/api/bookings/' + encodeURIComponent(bookingNo) + '/cancel',
-            { identityNumber: identityNumber });
-    }
-
-    /** FR-06 延住：只提交新的退房日期。 */
-    function extendStay(bookingNo, newCheckOut) {
-        return request('PATCH', '/api/bookings/' + encodeURIComponent(bookingNo) + '/extend',
-            { newCheckOut: newCheckOut });
+    function cancelBooking(bookingNo) {
+        return request('POST', '/api/bookings/' + encodeURIComponent(bookingNo) + '/cancel');
     }
 
     /** C-14 支付（dev 走主动查询，结果为 processed）。 */
@@ -109,7 +130,7 @@ window.ResortApi = (function () {
 
     /** C-02 会员登录：成功后 session 里有 memberId，后续下单自动按会员价。 */
     function login(email, password) {
-        return request('POST', '/api/members/login', { email: email, password: password });
+        return request('POST', '/api/account/login', { email: email, password: password });
     }
 
     return {
@@ -117,10 +138,13 @@ window.ResortApi = (function () {
         isOk: isOk,
         errorText: errorText,
         searchRooms: searchRooms,
+        getRoomType: function (roomType) {
+            return request('GET', '/api/room-types/' + encodeURIComponent(roomType));
+        },
         createBooking: createBooking,
         getBooking: getBooking,
+        listMyBookings: function () { return request('GET', '/api/bookings'); },
         cancelBooking: cancelBooking,
-        extendStay: extendStay,
         payBooking: payBooking,
         queryPayment: queryPayment,
         login: login

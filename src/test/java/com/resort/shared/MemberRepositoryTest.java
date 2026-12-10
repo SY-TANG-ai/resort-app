@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @JdbcTest
 @ActiveProfiles("test")
-@Import({GuestRepository.class, MemberRepository.class, PaymentRepository.class})
+@Import({GuestRepository.class, MemberRepository.class, PaymentRepository.class, com.resort.shared.BookingNumberProtection.class})
 @Sql(scripts = "classpath:db/schema.sql")
 @Transactional
 class MemberRepositoryTest {
@@ -155,9 +155,7 @@ class MemberRepositoryTest {
     @DisplayName("DS-DATA-05：会员费付款行 member_id 有值、booking_id 为 NULL，退款可按 payment 汇总")
     void memberPaymentRowHonoursOwnerCheck() {
         int guestId = insertMember();
-        int paymentId = paymentRepository.nextPaymentId();
-
-        paymentRepository.insertPendingMemberPayment(paymentId, guestId, 100, "Alipay");
+        int paymentId = paymentRepository.insertPendingMemberPayment(guestId, 100, "Alipay");
 
         PaymentRepository.PaymentRecord record = paymentRepository.findById(paymentId).orElseThrow();
         assertEquals(Integer.valueOf(guestId), record.memberId());
@@ -167,8 +165,7 @@ class MemberRepositoryTest {
         paymentRepository.markProcessed(paymentId);
         assertTrue(paymentRepository.findById(paymentId).orElseThrow().processed());
 
-        int refundId = paymentRepository.nextRefundId();
-        paymentRepository.insertRefund(refundId, paymentId, 20, "部分退款", LocalDate.of(2026, 11, 29));
+        paymentRepository.insertRefund(paymentId, 20, "部分退款", LocalDate.of(2026, 11, 29));
         assertEquals(20, paymentRepository.totalRefunded(paymentId));
     }
 

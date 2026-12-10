@@ -38,8 +38,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(MemberController.class)
 class MemberControllerTest {
 
-    private static final String MEMBER_STATUS_KEY = "memberStatus";
-
     /**
      * 给 Controller 注入固定 Clock（与 MemberServiceTest 用同一个时刻）。
      * @WebMvcTest 不会加载 booking 包里的 resortClock，所以这里自己提供一个。
@@ -57,40 +55,7 @@ class MemberControllerTest {
     @MockBean
     private MemberService memberService;
 
-    @Test
-    @DisplayName("FR-08：注册返回 memberId 与 email，envelope 三字段齐全")
-    void registerReturnsMemberIdAndEmail() throws Exception {
-        given(memberService.register(any())).willReturn(
-                new Member(3, "new@example.com", "$2a$10$hash", 0, Member.STATUS_NONE, null));
 
-        mvc.perform(post("/api/members/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"new@example.com\",\"password\":\"Secret@123\",\"name\":\"新客\","
-                                + "\"identityNumber\":\"ID-NEW-01\",\"phone\":\"13800000001\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.ok").value(true))
-                .andExpect(jsonPath("$.data.memberId").value(3))
-                .andExpect(jsonPath("$.data.email").value("new@example.com"))
-                .andExpect(jsonPath("$.error").doesNotExist());
-    }
-
-    @Test
-    @DisplayName("FR-09：登录成功把 memberId 写进 session，并返回会员状态与 resetOffered")
-    void loginWritesMemberIdIntoSession() throws Exception {
-        given(memberService.login(any())).willReturn(new LoginResult(1, true, false));
-        MockHttpSession session = new MockHttpSession();
-
-        mvc.perform(post("/api/members/login")
-                        .session(session)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"rose@example.com\",\"password\":\"Member@123\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.memberId").value(1))
-                .andExpect(jsonPath("$.data.isMember").value(true))
-                .andExpect(jsonPath("$.data.resetOffered").value(false));
-
-        assertEquals(1, session.getAttribute(SessionGuard.MEMBER_ID));
-    }
 
     @Test
     @DisplayName("FR-10 / DS-RUN-06：购买会员后同一 session 立刻反映 ACTIVE，无需重新登录")
@@ -111,8 +76,8 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.data.expiryDate").value("2027-11-29"))
                 .andExpect(jsonPath("$.data.amount").value(100));
 
-        assertEquals(Member.STATUS_ACTIVE, session.getAttribute(MEMBER_STATUS_KEY));
-        assertEquals("2027-11-29", session.getAttribute("memberExpiry"));
+        assertEquals(Member.STATUS_ACTIVE, session.getAttribute(SessionGuard.MEMBER_STATUS));
+        assertEquals("2027-11-29", session.getAttribute(SessionGuard.MEMBER_EXPIRY));
     }
 
     @Test
@@ -157,27 +122,7 @@ class MemberControllerTest {
                 .andExpect(jsonPath("$.error.code").value("NOT_LOGGED_IN"));
     }
 
-    @Test
-    @DisplayName("TC-ADD-02：密码不足 8 位在 HTTP 边界返回 400 VALIDATION_ERROR")
-    void shortPasswordIsRejectedAtBoundary() throws Exception {
-        mvc.perform(post("/api/members/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"new@example.com\",\"password\":\"1234567\",\"name\":\"新客\","
-                                + "\"identityNumber\":\"ID-NEW-01\",\"phone\":\"13800000001\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.ok").value(false))
-                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
-    }
 
-    @Test
-    @DisplayName("TC-ADD-02：邮箱格式非法同样在边界被拒")
-    void malformedEmailIsRejectedAtBoundary() throws Exception {
-        mvc.perform(post("/api/members/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"not-an-email\",\"password\":\"Member@123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
-    }
 
     @Test
     @DisplayName("契约 §1.4：会员档位只接受 MONTH / YEAR，非法值在边界返回 400")

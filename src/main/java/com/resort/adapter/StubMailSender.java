@@ -39,7 +39,7 @@ public class StubMailSender implements MailSender {
     private final List<SentMail> outbox = new ArrayList<>();
 
     public StubMailSender(Environment environment) {
-        this.logBody = environment.acceptsProfiles(Profiles.of("dev"));
+        this.logBody = environment.acceptsProfiles(Profiles.of("dev", "demo"));
     }
 
     @Override

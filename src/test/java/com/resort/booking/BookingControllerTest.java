@@ -60,23 +60,21 @@ class BookingControllerTest {
     @Test
     @DisplayName("C-10：GET /api/bookings/{no} 把路径里的订单号原样传给 Service")
     void getBookingForwardsBookingNumberFromPath() throws Exception {
-        mvc.perform(get("/api/bookings/R20261118001").param("identityNumber", "ID-1"))
+        mvc.perform(get("/api/bookings/R20261118001").sessionAttr(SessionGuard.ACCOUNT_ID, 1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ok").value(true));
 
-        verify(bookingService).getBooking("R20261118001", "ID-1");
+        verify(bookingService).accountBooking("R20261118001", 1);
     }
 
     @Test
     @DisplayName("C-11：POST /api/bookings/{no}/cancel 把路径里的订单号原样传给 Service")
     void cancelForwardsBookingNumberFromPath() throws Exception {
-        mvc.perform(post("/api/bookings/R-PATH-2/cancel")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"identityNumber\":\"ID-2\"}"))
+        mvc.perform(post("/api/bookings/R-PATH-2/cancel").sessionAttr(SessionGuard.ACCOUNT_ID, 1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ok").value(true));
 
-        verify(bookingService).cancelBooking("R-PATH-2", "ID-2");
+        verify(bookingService).cancelAccountBooking("R-PATH-2", 1);
     }
 
     @Test
@@ -96,6 +94,7 @@ class BookingControllerTest {
     @DisplayName("FR-06：PATCH /api/bookings/{no}/extend 把路径里的订单号与新的退房日期传给 Service")
     void extendStayForwardsBookingNumberFromPath() throws Exception {
         mvc.perform(patch("/api/bookings/R-PATH-4/extend")
+                        .sessionAttr(SessionGuard.ROLE, SessionGuard.STAFF)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"newCheckOut\":\"2026-12-05\"}"))
                 .andExpect(status().isOk())
@@ -122,7 +121,7 @@ class BookingControllerTest {
     @Test
     @DisplayName("第 4 条：@Valid 失败映射成 400 + VALIDATION_ERROR envelope，且带可读文案")
     void invalidBodyBecomes400Envelope() throws Exception {
-        mvc.perform(post("/api/bookings")
+        mvc.perform(post("/api/bookings").sessionAttr(SessionGuard.ACCOUNT_ID, 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"张三\",\"identityNumber\":\"ID-1\",\"phone\":\"13900000000\","
                                 + "\"email\":\"a@example.com\",\"roomType\":\"Suite\","
@@ -136,9 +135,9 @@ class BookingControllerTest {
     @Test
     @DisplayName("第 4 条：唯一键冲突兜底成 HTTP 200 + ROOM_UNAVAILABLE（NFR-04 的落点）")
     void duplicateKeyBecomesRoomUnavailableAt200() throws Exception {
-        given(bookingService.createBooking(any(), any())).willThrow(new DuplicateKeyException("booking_night"));
+        given(bookingService.createBooking(any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(1))).willThrow(new DuplicateKeyException("booking_night"));
 
-        mvc.perform(post("/api/bookings")
+        mvc.perform(post("/api/bookings").sessionAttr(SessionGuard.ACCOUNT_ID, 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"张三\",\"identityNumber\":\"ID-1\",\"phone\":\"13900000000\","
                                 + "\"email\":\"a@example.com\",\"roomType\":\"Suite\","
@@ -151,10 +150,10 @@ class BookingControllerTest {
     @Test
     @DisplayName("第 4 条：Service 抛业务错误时 HTTP 200 + 契约错误码（不出现 500）")
     void businessFailureIs200WithContractCode() throws Exception {
-        given(bookingService.createBooking(any(), any()))
+        given(bookingService.createBooking(any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(1)))
                 .willThrow(new ApiException(ErrorCode.ROOM_UNAVAILABLE));
 
-        mvc.perform(post("/api/bookings")
+        mvc.perform(post("/api/bookings").sessionAttr(SessionGuard.ACCOUNT_ID, 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"张三\",\"identityNumber\":\"ID-1\",\"phone\":\"13900000000\","
                                 + "\"email\":\"a@example.com\",\"roomType\":\"Suite\","
@@ -167,10 +166,10 @@ class BookingControllerTest {
     @Test
     @DisplayName("第 4 条：未知异常映射成 500 通用文案，响应体不含 Java 报错原文或堆栈")
     void unexpectedErrorBecomes500WithoutLeakingDetail() throws Exception {
-        given(bookingService.getBooking(anyString(), anyString()))
+        given(bookingService.accountBooking(anyString(), org.mockito.ArgumentMatchers.anyInt()))
                 .willThrow(new IllegalStateException("boom-should-not-leak"));
 
-        mvc.perform(get("/api/bookings/R-LEAK").param("identityNumber", "ID-1"))
+        mvc.perform(get("/api/bookings/R-LEAK").sessionAttr(SessionGuard.ACCOUNT_ID, 1))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
@@ -188,7 +187,7 @@ class BookingControllerTest {
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
 
-        mvc.perform(get("/api/bookings"))
+        mvc.perform(get("/api/payments"))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.error.code").value("METHOD_NOT_ALLOWED"));
@@ -209,7 +208,7 @@ class BookingControllerTest {
     @MethodSource("malformedInputs")
     @DisplayName("TC-ADD-02：畸形/超大/未知字段输入返回稳定 envelope，不出现 500 或堆栈")
     void malformedInputsProduceStableEnvelope(String scenario, String body, int expectedStatus) throws Exception {
-        ResultActions actions = mvc.perform(post("/api/bookings")
+        ResultActions actions = mvc.perform(post("/api/bookings").sessionAttr(SessionGuard.ACCOUNT_ID, 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().is(expectedStatus))

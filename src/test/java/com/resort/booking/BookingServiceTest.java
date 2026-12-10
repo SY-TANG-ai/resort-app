@@ -39,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ActiveProfiles("test")
 @Transactional
 class BookingServiceTest {
+    @Autowired
+    private com.resort.shared.BookingNumberProtection bookingNumbers;
 
     private static final LocalDate N1 = LocalDate.of(2026, 12, 1);
     private static final LocalDate N2 = LocalDate.of(2026, 12, 2);
@@ -199,7 +201,7 @@ class BookingServiceTest {
     // ------------------------------------------------------------------ FR-17 列表
 
     @Test
-    @DisplayName("FR-17：管理端列表返回订单号、客人姓名、状态与总额")
+    @DisplayName("FR-17：管理端列表返回订单号、客人、日期、房型、房数、来源、特殊要求、状态与总额")
     void listBookingsReturnsContractFields() {
         givenSuite(N1, N2, N3);
         String bookingNo = String.valueOf(createBooking("冯十二", "ID-LIST", "Suite", N1, N2, 1).get("bookingNo"));
@@ -211,6 +213,13 @@ class BookingServiceTest {
                 .findFirst()
                 .orElseThrow();
         assertEquals("冯十二", mine.get("guest"));
+        assertEquals("ID-LIST", mine.get("identityNumber"));
+        assertEquals(N1.toString(), mine.get("checkIn"));
+        assertEquals(N2.toString(), mine.get("checkOut"));
+        assertEquals("Suite", mine.get("roomType"));
+        assertEquals(1, mine.get("roomCount"));
+        assertEquals("WEB", mine.get("source"));
+        assertEquals("", mine.get("specialRequests"));
         assertEquals("RESERVED", mine.get("status"));
         assertEquals(1200, mine.get("total"));
     }
@@ -232,7 +241,7 @@ class BookingServiceTest {
         assertEquals(total, paid.get("amount"));
         int paymentId = (Integer) paid.get("paymentId");
         assertEquals(1, quantity("SELECT COUNT(*) FROM payment WHERE payment_id = ? AND is_processed = 1", paymentId),
-                "is_processed 的唯一写入点是 confirmPayment");
+                "confirmPayment 确认已付后写 is_processed，且只写一次");
         assertEquals(Boolean.TRUE, row(bookingService.queryPayment(paymentId)).get("processed"),
                 "C-15 主动查询应返回已处理");
     }
@@ -249,11 +258,11 @@ class BookingServiceTest {
         assertApiError(ErrorCode.INVALID_PAYMENT_METHOD, () -> bookingService.confirmPayment(
                 new ConfirmPaymentRequest(bookingNo, "Wechat", 1200.0)));
         assertEquals(0, quantity("SELECT COUNT(*) FROM payment WHERE booking_id = "
-                + "(SELECT booking_id FROM booking WHERE booking_number = ?)", bookingNo), "校验不过不能写 payment 行");
+                + "(SELECT booking_id FROM booking WHERE booking_number_lookup = ?)", bookingNumbers.lookup(bookingNo)), "校验不过不能写 payment 行");
     }
 
     @Test
-    @DisplayName("C-16：退款不超过已付金额，超过则 REFUND_NOT_ALLOWED；未付款订单不能退")
+    @DisplayName("C-16：只允许全额退款，未付款和重复退款均拒绝")
     void refundRespectsPaidAmount() {
         givenSuite(N1, N2, N3);
         Map<String, Object> created = createBooking("卫十五", "ID-REFUND", "Suite", N1, N2, 1);
@@ -263,8 +272,9 @@ class BookingServiceTest {
         assertApiError(ErrorCode.REFUND_NOT_ALLOWED, () -> bookingService.issueRefund(bookingNo, total, "CANCELLED"));
 
         bookingService.confirmPayment(new ConfirmPaymentRequest(bookingNo, "Alipay", (double) total));
-        Map<String, Object> refund = row(bookingService.issueRefund(bookingNo, 200, "CANCELLED"));
-        assertEquals(200, refund.get("amount"));
+        assertApiError(ErrorCode.REFUND_NOT_ALLOWED, () -> bookingService.issueRefund(bookingNo, 200, "CANCELLED"));
+        Map<String, Object> refund = row(bookingService.issueRefund(bookingNo, null, "CANCELLED"));
+        assertEquals(total, refund.get("amount"));
         assertEquals("CANCELLED", refund.get("reason"));
 
         assertApiError(ErrorCode.REFUND_NOT_ALLOWED, () -> bookingService.issueRefund(bookingNo, total, "CANCELLED"),
@@ -346,7 +356,7 @@ class BookingServiceTest {
 
     private int nightsOf(String bookingNo) {
         return quantity("SELECT COUNT(*) FROM booking_night bn JOIN booking b ON b.booking_id = bn.booking_id "
-                + "WHERE b.booking_number = ?", bookingNo);
+                + "WHERE b.booking_number_lookup = ?", bookingNumbers.lookup(bookingNo));
     }
 
     private int quantity(String sql, Object... args) {

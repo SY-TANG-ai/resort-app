@@ -22,4 +22,4 @@ spring:
     init:
       mode: always
       schema-locations: classpath:db/schema.sql
-      data-locations: classpath:db/seed.sql
+      data-locations: classpath:db/seed.sql,classpath:db/backfill-room-type-rates.sql

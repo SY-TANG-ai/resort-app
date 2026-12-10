@@ -92,17 +92,11 @@ public class AlipayPaymentGateway implements PaymentGateway {
 
     // ------------------------------------------------------------------ PaymentGateway
 
-    /**
-     * 契约把「退款」也走这个入口（`action=refund`），保持既有调用点不变；
-     * 其余情况是下单（precreate）。
-     */
+    /** 创建交易（precreate），返回二维码串给前端展示；真正是否付款成功只看 query。 */
     @Override
     public Object pay(Map<String, Object> request) {
         if (request == null) {
             throw new IllegalStateException("支付请求为空");
-        }
-        if ("refund".equals(request.get("action"))) {
-            return refund(request);
         }
         return preCreate(request);
     }
@@ -177,10 +171,10 @@ public class AlipayPaymentGateway implements PaymentGateway {
         return result;
     }
 
-    /** `alipay.trade.refund`：按 out_trade_no 全额或部分退款。 */
-    private Map<String, Object> refund(Map<String, Object> request) {
-        int paymentId = requireInt(request.get("paymentId"), "paymentId");
-        String amountYuan = formatYuan(request.get("amount"));
+    /** `alipay.trade.refund`：按 out_trade_no 全额或部分退款；code≠10000 由 post() 抛异常。 */
+    @Override
+    public Object refund(int paymentId, int amount) {
+        String amountYuan = formatYuan(amount);
 
         Map<String, Object> bizContent = new LinkedHashMap<String, Object>();
         bizContent.put("out_trade_no", String.valueOf(paymentId));

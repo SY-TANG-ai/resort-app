@@ -38,6 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class StaffSystemTest {
+    @Autowired
+    private com.resort.shared.BookingNumberProtection bookingNumbers;
 
     private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Shanghai"));
     private static final LocalDate N1 = TODAY.plusDays(20);
@@ -61,7 +63,7 @@ class StaffSystemTest {
     @BeforeEach
     void givenTwoDeluxeRooms() {
         for (String table : List.of("reminder", "refund", "payment", "booking_night", "booking",
-                "member", "guest", "room_availability", "room")) {
+                "member", "guest", "room_type_daily_rate", "room_availability", "room")) {
             jdbc.update("DELETE FROM " + table);
         }
         jdbc.update("INSERT INTO room VALUES (801, 'D-801', 'Deluxe', 2, 800)");
@@ -91,12 +93,14 @@ class StaffSystemTest {
         assertTrue(grid.stream().anyMatch(d -> Integer.valueOf(801).equals(d.get("roomId"))
                 && N1.toString().equals(d.get("date")) && bookingNo.equals(d.get("bookingNo"))));
 
-        // 3. FR-16：给没人订的 802 改 N1 的价格 → 立即生效，只改这一天
-        Map<String, Object> priced = dataOf(call("PATCH", "/api/rooms/802/availability",
-                update(N1, "AVAILABLE", 900, false), staff));
-        assertEquals(Boolean.TRUE, priced.get("applied"));
-        assertEquals(900, price(802, N1));
-        assertEquals(800, price(802, N2));
+        // The new type rate only affects available rooms and future quotes.
+        Map<String, Object> priced = dataOf(call("PATCH", "/api/admin/room-rates",
+                Map.of("date", N1.toString(), "roomType", "Deluxe", "price", 900), staff));
+        assertEquals(1, ((Number) priced.get("available")).intValue());
+        assertEquals(800, price(802, N1));
+        List<Map<String, Object>> offers = listOf(call("GET",
+                "/api/rooms/search?checkIn=" + N1 + "&checkOut=" + N3 + "&roomCount=1", null, null));
+        assertEquals(1700, ((Number) offers.get(0).get("price")).intValue());
 
         // 4. FR-19：把 801 的 N1 改成不可售，第一次只返回受影响订单，数据库不变
         Map<String, Object> first = dataOf(call("PATCH", "/api/rooms/801/availability",
@@ -126,12 +130,19 @@ class StaffSystemTest {
         assertEquals(N4.toString(), dataOf(call("PATCH", "/api/bookings/" + bookingNo + "/extend",
                 Map.of("newCheckOut", N4.toString()), staff)).get("checkOut"));
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM booking_night bn JOIN booking b "
-                + "ON b.booking_id = bn.booking_id WHERE b.booking_number = ?", Integer.class, bookingNo).intValue());
+                + "ON b.booking_id = bn.booking_id WHERE b.booking_number_lookup = ?", Integer.class, bookingNumbers.lookup(bookingNo)).intValue());
 
-        // 8. FR-20：退款不超过已付金额（已付 1600）；超过的部分被拒绝
+        // 8. FR-20：全额退还实付的 1600；后续退款被拒绝
         Map<String, Object> refund = dataOf(call("POST", "/api/bookings/" + bookingNo + "/refund",
-                Map.of("amount", 800, "reason", "房间维修"), staff));
-        assertEquals(800, ((Number) refund.get("amount")).intValue());
+                Map.of("reason", "房间维修"), staff));
+        assertEquals(1600, ((Number) refund.get("amount")).intValue());
+        List<Map<String, Object>> ledger = listOf(call("GET", "/api/admin/payments", null, staff));
+        var payment = ledger.stream().filter(row -> bookingNo.equals(row.get("bookingNo"))).findFirst().orElseThrow();
+        assertEquals("BOOKING", payment.get("type"));
+        assertEquals(Boolean.TRUE, payment.get("processed"));
+        assertEquals(1600, ((Number) payment.get("refundedAmount")).intValue());
+        var anonymousLedger = call("GET", "/api/admin/payments", null, null).getBody();
+        assertEquals("NOT_STAFF", ((Map<?, ?>) anonymousLedger.get("error")).get("code"));
         Map<String, Object> tooMuch = call("POST", "/api/bookings/" + bookingNo + "/refund",
                 Map.of("amount", 900, "reason", "超额"), staff).getBody();
         assertEquals(Boolean.FALSE, tooMuch.get("ok"));
@@ -216,6 +227,20 @@ class StaffSystemTest {
         }
     }
 
+    @Test
+    void rateUpdateAppliesToEveryAvailableRoomAndRejectsPastDates() {
+        String staff = login("/api/staff/login", Map.of("username", "admin", "password", "Admin@123"));
+        dataOf(call("PATCH", "/api/admin/room-rates", Map.of("date", N1.toString(), "roomType", "Deluxe", "price", 950), staff));
+        var rows = listOf(call("GET", "/api/admin/rooms?from=" + N1 + "&to=" + N1, null, staff));
+        assertEquals(2, rows.size());
+        assertTrue(rows.stream().allMatch(row -> Integer.valueOf(950).equals(row.get("price"))));
+        assertEquals(800, price(801, N1));
+        assertEquals(800, price(802, N1));
+        var past = call("PATCH", "/api/admin/room-rates", Map.of("date", TODAY.minusDays(1).toString(),
+                "roomType", "Deluxe", "price", 900), staff);
+        assertEquals(Boolean.FALSE, past.getBody().get("ok"));
+    }
+
     /** 客人下单（Deluxe 1 间）并用支付宝付清，返回订单号。 */
     private String createPaidBooking(String identity, String email, LocalDate checkIn, LocalDate checkOut) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -227,10 +252,13 @@ class StaffSystemTest {
         body.put("checkIn", checkIn.toString());
         body.put("checkOut", checkOut.toString());
         body.put("roomCount", 1);
-        Map<String, Object> created = dataOf(call("POST", "/api/bookings", body, null));
+        jdbc.update("INSERT INTO account (email,password_hash,verified) VALUES (?,?,TRUE)", email,
+                "$2a$10$hTXzVnv87v0.YC6TVXG8kuZSQP0QgtFCznSBdg8FZgZ/kSCmwwCry");
+        String guest = login("/api/account/login", Map.of("email", email, "password", "Member@123"));
+        Map<String, Object> created = dataOf(call("POST", "/api/bookings", body, guest));
         String bookingNo = String.valueOf(created.get("bookingNo"));
         dataOf(call("POST", "/api/payments", Map.of("bookingNo", bookingNo, "method", "Alipay",
-                "amount", created.get("total")), null));
+                "amount", created.get("total")), guest));
         return bookingNo;
     }
 

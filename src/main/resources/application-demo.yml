@@ -1,0 +1,31 @@
+# Isolated local showcase. Uses simulated payments and mail.
+server:
+  port: 8081
+
+resort:
+  profile: demo
+  payment:
+    mode: stub
+    callback-enabled: false
+  mail:
+    mode: log
+  datasource:
+    mode: h2-local
+
+spring:
+  web:
+    resources:
+      static-locations: file:./src/main/resources/static/,classpath:/static/
+      cache:
+        cachecontrol:
+          no-store: true
+  datasource:
+    url: jdbc:h2:mem:resort-demo;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:demo-data.sql,classpath:demo-room-types.sql,classpath:db/backfill-room-type-rates.sql

@@ -2,7 +2,7 @@
 
 > 修订：2026-11-27。取代 v2.0（2026-11-18）。设计基线不变：`Design/Group1-Stage2.docx`（DS v3.0）。
 > v3.0 的主要变化：**按 Stage 3 / Stage 4 两档收缩范围**；修正了几处空壳里的设计漏洞（见 `REVIEW.md`）；协作流程简化成学生项目能坚持的程度。
-> 接口细节以 `api-contract.md` v2.1.0 为准（请求字段见契约 §4.1），本文不重复。
+> 接口细节以 `api-contract.md`（最新 v2.3.0，请求字段见契约 §4.1）为准，本文不重复。
 
 ---
 
@@ -76,9 +76,9 @@ slice 之间不互相改数据：要改别的域负责的数据，调用对方�
 
 ---
 
-## 5. P1 要把 `Map<String, Object>` 换成这些方法签名
+## 5. Service 方法签名（已按 DS §4.2 换成强类型）
 
-空壳里的 Service 方法全是 `Object xxx(Map<String, Object> request)`，写业务、写单元测试、写 Stage 4 Q1 的类图都不方便。P1 开始时按 DS §4.2 换成强类型（金额用 `int` 元，Q6 的 `Payment` 除外）：
+空壳阶段的 Service 方法曾是 `Object xxx(Map<String, Object> request)`，写业务、写单元测试、写 Stage 4 Q1 的类图都不方便；现已按 DS §4.2 换成下面的强类型签名（金额用 `int` 元，Q6 的 `Payment` 除外）：
 
 ```java
 // admin
@@ -117,7 +117,7 @@ Controller 只负责把请求转成这些参数（字段名见契约 §4.1）、
 
 1. **计价只在 `PriceCalculator`**：任何地方都不许自己乘 0.9。每晚价格可以不同，所以是逐晚相加。
 2. **防超售靠 `booking_night` 唯一键**：一个事务插入全部房晚，任一冲突整单回滚（`@Transactional`），返回 `ROOM_UNAVAILABLE`。取消时删除这些行。
-3. **付款**：订房和会员费都调 `PaymentCheck.verify(...)`（内部调 Q6 的 `processPayment()`，并把异常换成 `INVALID_PAYMENT_METHOD` / `AMOUNT_MISMATCH` / `BOOKING_NOT_FOUND`），通过后再调网关、写 `payment.is_processed`。应付金额只存在 `booking.total`：`BookingService` 启动时用 `AmountDue.useLookup(...)` 告诉 Q6 怎么查（P1 把空壳里的 seed 值换成查数据库）。
+3. **付款**：订房和会员费都调 `PaymentCheck.verify(...)`（内部调 Q6 的 `processPayment()`，并把异常换成 `INVALID_PAYMENT_METHOD` / `AMOUNT_MISMATCH` / `BOOKING_NOT_FOUND`），通过后再调网关；`payment.is_processed` 以「网关确认已付」为准写入（方案 B，见契约 §6.2 / C-21）。应付金额只存在 `booking.total`：`BookingService` 启动时用 `AmountDue.useLookup(...)` 告诉 Q6 怎么查（已改为查 `booking.total`）。
 4. **15 分钟未付取消**：`@Scheduled(fixedRate = 60000)`；条件是 `RESERVED` + 没有已处理付款 + `created_at` 超过 15 分钟。**取消前先 `PaymentGateway.query` 一次**，已付就不取消。
 5. **提醒只在入住前 1 天**：每天一次 `@Scheduled(cron = "0 0 9 * * *", zone = "Asia/Shanghai")`。发信时才插入 `reminder` 记录：已有 `SENT` 的不再发，所以重跑不会重复发信；`FAILED` 的下次再试，同一订单最多 3 次。
 6. **状态转换只按 Fig 3**：`RESERVED → CHECKED_IN → CHECKED_OUT`，`RESERVED → CANCELLED`；其他转换一律拒绝。
@@ -127,7 +127,7 @@ Controller 只负责把请求转成这些参数（字段名见契约 §4.1）、
 
 ## 7. 测试清单（直接对应 Stage 3 测试报告的登记表）
 
-编号规则 `TC-<模块>-<NNN>`；每个模块至少一个反例或边界用例。已经写好的（`mvn test` 共 29 个）：`PaymentTest`（Q6）、`PaymentCheckTest`、`PriceCalculatorTest`、`ContractTest`（状态码、登录拦截、搜房参数校验）。
+编号规则 `TC-<模块>-<NNN>`；每个模块至少一个反例或边界用例。测试已全部落地，当前 `mvn test` 共 234 例、0 失败、1 跳过（跳过项为 DirectMail 真实发信，缺真实密钥），覆盖 `PaymentTest`（Q6）、`PaymentCheckTest`、`PriceCalculatorTest`、`ContractTest`（状态码、登录拦截、搜房参数校验）以及各域 Service / Controller 与系统测试。
 
 | 模块 | 负责 | 要覆盖的用例 | 对应需求 |
 |---|---|---|---|

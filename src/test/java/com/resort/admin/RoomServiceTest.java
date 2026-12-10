@@ -231,7 +231,7 @@ class RoomServiceTest {
 
         assertTrue(result.applied());
         verify(roomRepository, never()).findConflicts(anyInt(), any());
-        verify(roomRepository).upsertAvailability(1, D1, RoomAvailabilityStatus.AVAILABLE, 999);
+        verify(roomRepository).upsertAvailability(1, D1, RoomAvailabilityStatus.AVAILABLE, 800);
         verifyNoInteractions(mailSender);
     }
 

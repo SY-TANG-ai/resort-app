@@ -1,6 +1,7 @@
 package com.resort.admin;
 
 import com.resort.shared.Room;
+import com.resort.shared.BookingNumberProtection;
 import com.resort.shared.RoomAvailability;
 import com.resort.shared.RoomAvailabilityStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,9 +50,11 @@ public class RoomRepository {
     }
 
     private final JdbcTemplate jdbc;
+    private final BookingNumberProtection numbers;
 
-    public RoomRepository(JdbcTemplate jdbc) {
+    public RoomRepository(JdbcTemplate jdbc, BookingNumberProtection numbers) {
         this.jdbc = jdbc;
+        this.numbers = numbers;
     }
 
     // ------------------------------------------------------------------ 房间
@@ -121,19 +124,35 @@ public class RoomRepository {
      * [checkIn, checkOut) 每晚上的价格，逐晚一条（契约 §1.5 第 2 条：逐晚相加，不是单价 × 晚数）。
      * 每晚取该房型 room_id 最小的一行房态价格；任一晚没有房态行则返回空列表，由 Service 判为不可订。
      */
+    public record DailyRate(String roomType, LocalDate date, int price) {}
+
+    public List<DailyRate> listDailyRates(LocalDate from, LocalDate to) {
+        return jdbc.query("""
+                SELECT choices.room_type, choices.stay_date, COALESCE(rate.price, availability.price) AS price
+                FROM (
+                    SELECT r.room_type, a.stay_date, MIN(a.room_id) AS room_id
+                    FROM room_availability a JOIN room r ON r.room_id = a.room_id
+                    WHERE a.status = 'AVAILABLE' AND a.stay_date BETWEEN ? AND ?
+                    GROUP BY r.room_type, a.stay_date
+                ) choices
+                JOIN room_availability availability
+                  ON availability.room_id = choices.room_id AND availability.stay_date = choices.stay_date
+                LEFT JOIN room_type_daily_rate rate
+                  ON rate.room_type = choices.room_type AND rate.stay_date = choices.stay_date
+                ORDER BY choices.stay_date
+                """, (rs, row) -> new DailyRate(rs.getString(1), rs.getDate(2).toLocalDate(), rs.getInt(3)),
+                Date.valueOf(from), Date.valueOf(to));
+    }
+
     public List<Integer> findNightlyPrices(String roomType, LocalDate checkIn, LocalDate checkOut) {
-        List<Integer> prices = new ArrayList<>();
-        for (LocalDate night : nightsOf(checkIn, checkOut)) {
-            List<Integer> found = jdbc.query("SELECT ra.price FROM room_availability ra "
-                            + "JOIN room r ON r.room_id = ra.room_id "
-                            + "WHERE r.room_type = ? AND ra.stay_date = ? ORDER BY ra.room_id",
-                    (rs, rowNum) -> rs.getInt(1), roomType, Date.valueOf(night));
-            if (found.isEmpty()) {
-                return Collections.emptyList();
-            }
-            prices.add(found.get(0));
-        }
-        return prices;
+        List<Integer> prices = listDailyRates(checkIn, checkOut.minusDays(1)).stream()
+                .filter(rate -> rate.roomType().equalsIgnoreCase(roomType)).map(DailyRate::price).toList();
+        return prices.size() == java.time.temporal.ChronoUnit.DAYS.between(checkIn, checkOut) ? prices : List.of();
+    }
+
+    public void saveDailyRate(String roomType, LocalDate date, int price) {
+        jdbc.update("INSERT INTO room_type_daily_rate (room_type, stay_date, price) VALUES (?, ?, ?) "
+                + "ON DUPLICATE KEY UPDATE price = ?", roomType, Date.valueOf(date), price, price);
     }
 
     /**
@@ -166,12 +185,18 @@ public class RoomRepository {
 
     /** 管理页用：[from, to] 内每间房每晚被哪张订单占用（只算 RESERVED / CHECKED_IN）。 */
     public List<Object[]> listOccupancy(LocalDate from, LocalDate to) {
-        return jdbc.query("SELECT bn.room_id, bn.stay_date, b.booking_number FROM booking_night bn "
+        return listOccupancy(from, to, from);
+    }
+
+    public List<Object[]> listOccupancy(LocalDate from, LocalDate to, LocalDate today) {
+        return jdbc.query("SELECT bn.room_id, bn.stay_date, b.booking_id, g.name, b.check_in, b.check_out, b.status, b.booking_number_encrypted, b.pii_key_version FROM booking_night bn "
                         + "JOIN booking b ON b.booking_id = bn.booking_id "
-                        + "WHERE bn.stay_date >= ? AND bn.stay_date <= ? AND b.status IN (" + ACTIVE_BOOKING_STATUSES + ") "
-                        + "ORDER BY bn.room_id, bn.stay_date",
-                (rs, rowNum) -> new Object[]{rs.getInt(1), rs.getDate(2).toLocalDate(), rs.getString(3)},
-                Date.valueOf(from), Date.valueOf(to));
+                        + "JOIN guest g ON g.guest_id = b.guest_id "
+                        + "WHERE bn.stay_date >= ? AND bn.stay_date <= ? AND (b.status IN (" + ACTIVE_BOOKING_STATUSES + ") "
+                        + "OR (b.status = 'CHECKED_OUT' AND bn.stay_date < ?)) ORDER BY bn.room_id, bn.stay_date",
+                (rs, rowNum) -> new Object[]{rs.getInt(1), rs.getDate(2).toLocalDate(), numbers.read(rs, rs.getInt(3)), rs.getString(4),
+                        rs.getDate(5).toLocalDate(), rs.getDate(6).toLocalDate(), rs.getString(7)},
+                Date.valueOf(from), Date.valueOf(to), Date.valueOf(today));
     }
 
     /**
@@ -179,13 +204,13 @@ public class RoomRepository {
      * 这就是 FR-19 要提醒管理员的「受影响订单」，同时带出 FR-07 要通知的客人。
      */
     public List<Conflict> findConflicts(int roomId, LocalDate date) {
-        return jdbc.query("SELECT b.booking_number, g.name, g.email, b.check_in, b.check_out "
+        return jdbc.query("SELECT b.booking_id, g.name, g.email, b.check_in, b.check_out, b.booking_number_encrypted, b.pii_key_version "
                         + "FROM booking_night bn "
                         + "JOIN booking b ON b.booking_id = bn.booking_id "
                         + "JOIN guest g ON g.guest_id = b.guest_id "
                         + "WHERE bn.room_id = ? AND bn.stay_date = ? AND b.status IN (" + ACTIVE_BOOKING_STATUSES + ") "
-                        + "ORDER BY b.booking_number",
-                (rs, rowNum) -> new Conflict(rs.getString(1), rs.getString(2), rs.getString(3),
+                        + "ORDER BY b.booking_id",
+                (rs, rowNum) -> new Conflict(numbers.read(rs, rs.getInt(1)), rs.getString(2), rs.getString(3),
                         rs.getDate(4).toLocalDate(), rs.getDate(5).toLocalDate()),
                 roomId, Date.valueOf(date));
     }

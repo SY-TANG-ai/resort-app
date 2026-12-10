@@ -1,26 +1,45 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Holiday Resort Booking System</title>
+<link rel="stylesheet" href="/styles.css?v=room-type-rates">
 </head>
 <body>
-<header>
-  <h1>Holiday Resort Booking System</h1>
-  <nav>
-    <a href="#/search">搜房与预订</a> ·
-    <a href="#/booking">待支付</a> ·
-    <a href="#/myOrder">我的订单</a>
+<a class="skip-link" href="#app">Skip to main content</a>
+<header class="site-header">
+  <a class="brand" href="#/home" aria-label="Holiday Resort home">
+    <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="10" fill="#184c3a"/><path d="M8 29 18 15l5 7 4-5 7 12H8Z" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><circle cx="27" cy="12" r="2" fill="#c7dec9"/></svg>
+    <span>Holiday Resort</span>
+  </a>
+  <nav class="site-nav" aria-label="Booking navigation">
+    <a href="#/search">Find Rooms</a>
+    <a href="#/booking">Pending Payment</a>
+    <a href="#/myOrder">My Bookings</a>
+    <a href="#/guestProfiles">Guest Profiles</a>
+  </nav>
+  <nav class="site-nav utility-nav" aria-label="Site services">
+    <a href="#/member">Account &amp; Membership</a>
+    <a href="/guest/help">Help</a>
   </nav>
 </header>
 
-<main id="app"></main>
+<main id="app" tabindex="-1"></main>
 
-<p><small>页面通过 <code>api.js</code> 调用后端，统一读三字段 envelope（契约 v2.2.0 §1.1）。
-房态每 2.5 秒刷新一次；下单后 15 分钟内未付款的订单会被系统自动取消（契约 §6.3）。</small></p>
+<dialog id="room-details" aria-labelledby="room-details-title">
+  <div class="room-details-header">
+    <h2 id="room-details-title">Room Details</h2>
+    <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+  </div>
+  <p id="room-details-status" role="status"></p>
+  <div id="room-details-content"></div>
+</dialog>
 
-<script src="/api.js"></script>
-<script src="/app.js"></script>
+<script src="/api.js?v=multi-room-booking"></script>
+<script src="/member.js?v=membership-payment"></script>
+<script src="/date-picker.js?v=room-type-rates"></script>
+<script src="/guest-profiles.js"></script>
+<script src="/app.js?v=room-type-rates"></script>
 </body>
 </html>

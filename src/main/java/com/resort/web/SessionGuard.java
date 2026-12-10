@@ -10,9 +10,16 @@ import jakarta.servlet.http.HttpSession;
  */
 public final class SessionGuard {
 
+    public static final String ACCOUNT_ID = "accountId";
     public static final String MEMBER_ID = "memberId";
     public static final String ROLE = "role";
     public static final String STAFF = "STAFF";
+    /**
+     * 会员状态与到期日在 session 里的键（DS-RUN-06 / FR-10：购买或续费成功后当前 session
+     * 立刻反映 ACTIVE，不用重新登录就能看到会员价）。
+     */
+    public static final String MEMBER_STATUS = "memberStatus";
+    public static final String MEMBER_EXPIRY = "memberExpiry";
 
     private SessionGuard() {
     }
@@ -23,6 +30,11 @@ public final class SessionGuard {
         if (!(loggedIn instanceof Integer) || (Integer) loggedIn != memberId) {
             throw new ApiException(ErrorCode.NOT_LOGGED_IN);
         }
+    }
+
+    public static int requireAccount(HttpSession session) {
+        if (session.getAttribute(ACCOUNT_ID) instanceof Integer id) return id;
+        throw new ApiException(ErrorCode.NOT_LOGGED_IN);
     }
 
     public static void requireStaff(HttpSession session) {

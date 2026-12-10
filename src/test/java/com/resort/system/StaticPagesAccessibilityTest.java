@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * TC-DS-UI-A11Y 的自动检查部分（DS-UI-05 ~ 08）：页面能访问，并且包含 label、读屏播报区、帮助入口、
@@ -34,12 +35,14 @@ class StaticPagesAccessibilityTest {
     @Test
     @DisplayName("DS-UI-07：admin.html 每个输入框都有对应的 <label for>，有 lang、帮助入口和读屏播报区")
     void adminPageHasLabelsHelpAndLiveRegion() {
-        String html = page("/admin.html");
+        String html = page("/admin");
 
-        assertTrue(html.contains("<html lang=\"zh-CN\">"));
-        assertTrue(html.contains("href=\"/styles.css\""));
-        assertTrue(html.contains("href=\"/help.html"), "必须有帮助入口");
+        assertTrue(html.contains("<html lang=\"en\">"));
+        assertTrue(html.contains("href=\"/styles.css"));
+        assertTrue(html.contains("href=\"/admin/help"), "必须有帮助入口");
         assertTrue(html.contains("aria-live=\"polite\""), "操作结果要能被读屏软件朗读");
+        assertFalse(html.contains("href=\"/guest"));
+        assertFalse(page("/guest").contains("href=\"/admin"));
         assertTrue(html.contains("role=\"alertdialog\""), "冲突确认框要有角色");
 
         Matcher inputs = Pattern.compile("<(input|select)[^>]*\\bid=\"([^\"]+)\"").matcher(html);
@@ -49,7 +52,7 @@ class StaticPagesAccessibilityTest {
             String id = inputs.group(2);
             assertTrue(html.contains("<label for=\"" + id + "\""), "输入框 #" + id + " 缺少 <label for>");
         }
-        assertEquals(13, count, "admin.html 的输入框数量变了，请确认新输入框也有 label");
+        assertEquals(19, count, "admin.html 的输入框数量变了，请确认新输入框也有 label");
     }
 
     @Test
@@ -68,24 +71,30 @@ class StaticPagesAccessibilityTest {
     @Test
     @DisplayName("DS-UI-08：help.html 覆盖客人、会员、管理员和键盘 / 放大说明")
     void helpPageCoversAllTasks() {
-        String html = page("/help.html");
+        String html = page("/guest/help");
 
         for (String anchor : new String[]{"id=\"search\"", "id=\"pay\"", "id=\"order\"", "id=\"member\"",
-                "id=\"staff\"", "id=\"access\""}) {
+                "id=\"access\""}) {
             assertTrue(html.contains(anchor), "帮助页缺少 " + anchor);
         }
-        assertTrue(html.contains("15 分钟"));
+        assertTrue(html.contains("15 minutes"));
+        assertFalse(html.contains("id=\"staff\""));
+        String staffHelp = page("/admin/help");
+        assertTrue(staffHelp.contains("id=\"staff\""));
+        assertTrue(staffHelp.contains("id=\"access\""));
+        assertFalse(staffHelp.contains("id=\"member\""));
+        assertFalse(staffHelp.contains("href=\"/guest"));
         assertTrue(html.contains("<kbd>Tab</kbd>"));
     }
 
     @Test
-    @DisplayName("DS-UI-05：admin.js 的状态都有中文文字，不只靠颜色")
+    @DisplayName("DS-UI-05：admin.js 的状态都有可读文字，不只靠颜色")
     void adminScriptUsesTextStatuses() {
         String js = page("/admin.js");
 
-        for (String text : new String[]{"已预订", "已入住", "已退房", "已取消", "可售", "不可售", "未开放"}) {
+        for (String text : new String[]{"Reserved", "Checked in", "Checked out", "Cancelled", "Available", "Blocked", "Closed"}) {
             assertTrue(js.contains(text), "admin.js 缺少状态文字：" + text);
         }
-        assertTrue(js.contains("没有生效"), "失败提示要说明操作是否生效");
+        assertTrue(js.contains("No changes were saved"), "失败提示要说明操作是否生效");
     }
 }

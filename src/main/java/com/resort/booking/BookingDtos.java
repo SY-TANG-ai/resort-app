@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.util.List;
+import jakarta.validation.Valid;
 
 /**
  * Booking 端点的请求体，逐条对应 api-contract.md §4.1。
@@ -27,14 +29,29 @@ public final class BookingDtos {
             @NotBlank @Size(max = 40) String identityNumber,
             @NotBlank @Size(max = 30) String phone,
             @NotBlank @Size(max = 120) String email,
-            @NotBlank String roomType,
+            @Size(max = 40) String roomType,
             @NotNull LocalDate checkIn,
             @NotNull LocalDate checkOut,
-            @Min(value = 1, message = "房间数至少为 1") int roomCount,
-            @Size(max = 500) String specialRequests) {
+            @Min(value = 1, message = "房间数至少为 1") Integer roomCount,
+            @Size(max = 500) String specialRequests,
+            @Size(max = 100) List<@NotNull @Valid RoomSelection> selections,
+            @Min(0) Integer expectedTotal) {
+        public CreateBookingRequest(String name, String identityNumber, String phone, String email,
+                                    String roomType, LocalDate checkIn, LocalDate checkOut, int roomCount,
+                                    String specialRequests) {
+            this(name, identityNumber, phone, email, roomType, checkIn, checkOut, roomCount, specialRequests, null, null);
+        }
+    }
+
+    public record RoomSelection(@NotBlank @Size(max = 40) String roomType,
+                                @Min(1) @jakarta.validation.constraints.Max(1000) int roomCount) {}
+
+    public record QuoteRequest(@NotNull LocalDate checkIn, @NotNull LocalDate checkOut,
+                               @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid RoomSelection> selections) {
     }
 
     /** C-11 取消：body 只带证件号。 */
+
     public record CancelRequest(@NotBlank String identityNumber) {
     }
 
@@ -53,9 +70,9 @@ public final class BookingDtos {
     public record ExtendStayRequest(@NotNull LocalDate newCheckOut) {
     }
 
-    /** C-16 退款。 */
+    /** C-16 全额退款。amount 仅兼容旧客户端。 */
     public record RefundRequest(
-            @NotNull Integer amount,
+            Integer amount,
             @NotBlank String reason) {
     }
 }

@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -76,6 +77,7 @@ public class RoomService {
         if (nights > MAX_SEARCH_NIGHTS) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "一次最多预订 " + MAX_SEARCH_NIGHTS + " 晚，请缩短住宿日期");
         }
+        if (checkIn.isBefore(LocalDate.now(clock))) return List.of();
         boolean activeMember = isActiveMember(optionalMemberId);
 
         List<RoomOfferView> result = new ArrayList<>();
@@ -86,7 +88,9 @@ public class RoomService {
             int price = priceCalculator.orderTotal(offer.nightlyPrices(), 1, false);
             int memberPrice = priceCalculator.orderTotal(offer.nightlyPrices(), 1, true);
             result.add(new RoomOfferView(offer.roomType(), price, memberPrice,
-                    activeMember ? memberPrice : price, offer.available(), (int) nights));
+                    activeMember ? memberPrice : price, offer.available(), (int) nights,
+                    priceCalculator.orderTotal(offer.nightlyPrices(), roomCount, false),
+                    priceCalculator.orderTotal(offer.nightlyPrices(), roomCount, true)));
         }
         return result;
     }
@@ -101,7 +105,7 @@ public class RoomService {
 
     // ------------------------------------------------------------------ C-08 改房态 / 价格
 
-    public UpdateRoomResult updateRoom(int roomId, LocalDate date, RoomAvailabilityStatus status, int price,
+    public UpdateRoomResult updateRoom(int roomId, LocalDate date, RoomAvailabilityStatus status, Integer ignoredPrice,
                                        boolean confirmed) {
         Room room = roomRepository.findRoom(roomId)
                 .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_ERROR, "房间 " + roomId + " 不存在"));
@@ -119,6 +123,8 @@ public class RoomService {
             return new UpdateRoomResult(affected, false, 0, 0);
         }
 
+        int price = roomRepository.findAvailability(roomId, date).map(RoomAvailability::getPrice)
+                .orElse(room.getStandardPrice());
         writeAvailability(roomId, date, status, price);
 
         int notified = 0;
@@ -151,6 +157,23 @@ public class RoomService {
         }
     }
 
+    @Transactional
+    public Map<String, Object> updateDailyRate(RoomDtos.UpdateRateRequest request) {
+        LocalDate date = request.date();
+        if (date.isBefore(LocalDate.now(clock))) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "不能修改今天以前的房价");
+        }
+        String type = roomRepository.listRooms().stream().map(Room::getRoomType)
+                .filter(request.roomType()::equals).findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_ERROR, "未知房型"));
+        List<Integer> available = roomRepository.findAvailableRoomIds(type, date, date.plusDays(1));
+        if (available.isEmpty()) {
+            throw new ApiException(ErrorCode.ROOM_UNAVAILABLE, "该房型当天没有可售房间");
+        }
+        roomRepository.saveDailyRate(type, date, request.price());
+        return Map.of("roomType", type, "date", date, "price", request.price(), "available", available.size());
+    }
+
     // ------------------------------------------------------------------ C-22 管理页房态表
 
     /** [from, to] 内每间房每天的房态、价格和占用订单。没有房态行的日期 status = null（未开放）。 */
@@ -165,9 +188,14 @@ public class RoomService {
         for (RoomAvailability day : roomRepository.listAvailability(from, to)) {
             availability.put(day.getRoomId() + "|" + day.getStayDate(), day);
         }
-        Map<String, String> occupied = new HashMap<>();
-        for (Object[] row : roomRepository.listOccupancy(from, to)) {
-            occupied.put(row[0] + "|" + row[1], (String) row[2]);
+        LocalDate today = LocalDate.now(clock);
+        Map<String, Integer> rates = new HashMap<>();
+        for (var rate : roomRepository.listDailyRates(from, to)) {
+            rates.put(rate.roomType() + "|" + rate.date(), rate.price());
+        }
+        Map<String, Object[]> occupied = new HashMap<>();
+        for (Object[] row : roomRepository.listOccupancy(from, to, today)) {
+            occupied.put(row[0] + "|" + row[1], row);
         }
 
         List<RoomDayView> days = new ArrayList<>();
@@ -175,10 +203,20 @@ public class RoomService {
             for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
                 String key = room.getRoomId() + "|" + date;
                 RoomAvailability day = availability.get(key);
+                Object[] stay = occupied.get(key);
+                String status = day == null ? null : day.getStatus().name();
+                if (date.isBefore(today)) {
+                    boolean stayed = stay != null && ("CHECKED_IN".equals(stay[6]) || "CHECKED_OUT".equals(stay[6]));
+                    status = stayed ? "STAYED" : "PAST";
+                    if (!stayed) stay = null;
+                }
+                Integer rate = "AVAILABLE".equals(status) && stay == null
+                        ? rates.get(room.getRoomType() + "|" + date) : null;
                 days.add(new RoomDayView(room.getRoomId(), room.getRoomNumber(), room.getRoomType(), date,
-                        day == null ? null : day.getStatus().name(),
-                        day == null ? null : day.getPrice(),
-                        occupied.get(key)));
+                        status, rate,
+                        stay == null ? null : (String) stay[2], stay == null ? null : (String) stay[3],
+                        stay == null ? null : (LocalDate) stay[4], stay == null ? null : (LocalDate) stay[5],
+                        stay == null ? null : (String) stay[6]));
             }
         }
         return days;

@@ -153,10 +153,11 @@ class AlipayPaymentGatewayTest {
                 + "{\"code\":\"10000\",\"msg\":\"Success\",\"fund_change\":\"Y\"}}");
         AlipayPaymentGateway gateway = gateway(5000);
 
-        gateway.pay(Map.of("action", "refund", "paymentId", 2, "amount", 50));
+        gateway.refund(2, 50);
 
         Map<String, String> params = parseForm(lastRequestBody.get());
         assertEquals("alipay.trade.refund", params.get("method"));
+        assertTrue(params.get("biz_content").contains("\"out_trade_no\":\"2\""));
         assertTrue(params.get("biz_content").contains("\"refund_amount\":\"50.00\""));
     }
 

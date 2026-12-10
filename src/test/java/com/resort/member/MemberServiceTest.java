@@ -22,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -211,11 +212,12 @@ class MemberServiceTest {
     void buyMembershipRunsWholePaymentChain() {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
                 member(Member.STATUS_NONE, null)));
-        when(paymentRepository.nextPaymentId()).thenReturn(5);
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(5);
+        when(paymentGateway.query(5)).thenReturn(Map.of("processed", true));
 
         Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
-        verify(paymentRepository).insertPendingMemberPayment(5, MEMBER_ID, 100, "Alipay");
+        verify(paymentRepository).insertPendingMemberPayment(MEMBER_ID, 100, "Alipay");
         verify(paymentGateway).pay(any());
         verify(paymentGateway).query(5);
         verify(paymentRepository).markProcessed(5);
@@ -229,13 +231,12 @@ class MemberServiceTest {
     void buyMembershipRejectsNonAlipayMethod() {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
                 member(Member.STATUS_NONE, null)));
-        when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
                 MEMBER_ID, new MemberDtos.MembershipRequest("Wechat", 100.0, "YEAR")));
 
         assertEquals(ErrorCode.INVALID_PAYMENT_METHOD, ex.getCode());
-        verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyInt(), anyString());
+        verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyString());
         verify(paymentGateway, never()).pay(any());
     }
 
@@ -244,7 +245,6 @@ class MemberServiceTest {
     void buyMembershipRejectsWrongAmount() {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
                 member(Member.STATUS_NONE, null)));
-        when(paymentRepository.nextPaymentId()).thenReturn(5);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
                 MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 999.0, "YEAR")));
@@ -273,7 +273,8 @@ class MemberServiceTest {
         LocalDate futureExpiry = TODAY.plusDays(100);
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
                 member(Member.STATUS_ACTIVE, futureExpiry)));
-        when(paymentRepository.nextPaymentId()).thenReturn(6);
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(6);
+        when(paymentGateway.query(6)).thenReturn(Map.of("processed", true));
 
         Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
@@ -286,7 +287,8 @@ class MemberServiceTest {
     void renewAfterExpiryStartsFromToday() {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
                 member(Member.STATUS_EXPIRED, TODAY.minusDays(10))));
-        when(paymentRepository.nextPaymentId()).thenReturn(6);
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(6);
+        when(paymentGateway.query(6)).thenReturn(Map.of("processed", true));
 
         Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
 
@@ -300,7 +302,8 @@ class MemberServiceTest {
     @DisplayName("FR-10：月卡档位开通，到期日 = 今天 + 30 天")
     void buyMonthlyPlanAddsThirtyDays() {
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
-        when(paymentRepository.nextPaymentId()).thenReturn(7);
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 10, "Alipay")).thenReturn(7);
+        when(paymentGateway.query(7)).thenReturn(Map.of("processed", true));
 
         Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
 
@@ -313,7 +316,8 @@ class MemberServiceTest {
     void renewMonthlyPlanKeepsRemainingDays() {
         LocalDate future = TODAY.plusDays(10);
         when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
-        when(paymentRepository.nextPaymentId()).thenReturn(8);
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 10, "Alipay")).thenReturn(8);
+        when(paymentGateway.query(8)).thenReturn(Map.of("processed", true));
 
         Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
 
@@ -321,15 +325,31 @@ class MemberServiceTest {
     }
 
     @Test
-    @DisplayName("FR-14：已生效会员重复点「购买」也顺延，不丢剩余天数")
-    void buyWhileActiveKeepsRemainingDays() {
-        LocalDate future = TODAY.plusDays(50);
-        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_ACTIVE, future)));
-        when(paymentRepository.nextPaymentId()).thenReturn(9);
+    @DisplayName("契约 §4.1 C-04：已有效会员不能再「购买」，返回 ALREADY_MEMBER 且不产生支付")
+    void buyWhileActiveIsRejectedAsAlreadyMember() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_ACTIVE, TODAY.plusDays(50))));
 
-        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
+        ApiException ex = assertThrows(ApiException.class, () -> service.buyMembership(
+                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH")));
 
-        assertEquals(future.plusDays(30), bought.getExpiryDate(), "重复购买应顺延而不是从今天重算");
+        assertEquals(ErrorCode.ALREADY_MEMBER, ex.getCode());
+        verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyString());
+        verify(paymentGateway, never()).pay(any());
+    }
+
+    @Test
+    @DisplayName("契约 §4.1 C-05：从未开通的会员不能「续费」，返回 NOT_MEMBER 且不产生支付")
+    void renewBeforeEverMemberIsRejectedAsNotMember() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(
+                member(Member.STATUS_NONE, null)));
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.renew(
+                MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")));
+
+        assertEquals(ErrorCode.NOT_MEMBER, ex.getCode());
+        verify(paymentRepository, never()).insertPendingMemberPayment(anyInt(), anyInt(), anyString());
+        verify(paymentGateway, never()).pay(any());
     }
 
     @Test

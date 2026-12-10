@@ -1,155 +1,178 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>管理端 · Holiday Resort Booking System</title>
-<link rel="stylesheet" href="/styles.css">
+<title>Admin · Holiday Resort Booking System</title>
+<link rel="stylesheet" href="/styles.css?v=room-type-rates">
 </head>
-<body>
-<a class="skip-link" href="#admin-app">跳到主要内容</a>
-<header>
-  <h1>Holiday Resort · 管理端</h1>
-  <nav aria-label="页面导航">
-    <a href="/index.html">客人首页</a>
-    <a href="/help.html#staff">帮助：管理员怎么操作</a>
-    <button type="button" id="logout-btn" class="secondary" hidden>退出管理员登录</button>
+<body class="admin-page">
+<a class="skip-link" href="#admin-app">Skip to main content</a>
+<header class="admin-header">
+  <h1>Holiday Resort Admin</h1>
+  <nav aria-label="Page navigation">
+    <a href="/admin/help">Staff Help</a>
+    <a id="signin-link" href="#staff-username">Sign In</a>
+    <button type="button" id="logout-btn" class="secondary" hidden>Sign Out</button>
   </nav>
 </header>
+<div id="admin-session" role="status" hidden></div>
 
-<main id="admin-app">
+<main id="admin-app" tabindex="-1">
   <!-- 所有操作结果都在这里播报；读屏软件会自动朗读 -->
   <div id="admin-msg" class="message" role="status" aria-live="polite"></div>
 
   <section id="login-section" class="panel" aria-labelledby="login-title">
-    <h2 id="login-title">管理员登录</h2>
+    <h2 id="login-title">Staff Sign In</h2>
     <form id="login-form">
       <div class="field-row">
         <div>
-          <label for="staff-username">账号</label>
+          <label for="staff-username">Username</label>
           <input id="staff-username" name="username" autocomplete="username" required>
         </div>
         <div>
-          <label for="staff-password">密码</label>
+          <label for="staff-password">Password</label>
           <input id="staff-password" name="password" type="password" autocomplete="current-password" required>
         </div>
-        <div><button type="submit">登录</button></div>
+        <div><button type="submit">Sign In</button></div>
       </div>
     </form>
   </section>
 
   <div id="staff-panel" hidden>
-    <section aria-labelledby="rooms-title">
-      <h2 id="rooms-title">房态与价格</h2>
-      <form id="range-form" class="field-row">
-        <div>
-          <label for="range-from">开始日期</label>
-          <input id="range-from" type="date" required>
-        </div>
-        <div>
-          <label for="range-to">结束日期</label>
-          <input id="range-to" type="date" required>
-          <p class="help-text">一次最多看 31 天。</p>
-        </div>
-        <div><button type="submit">查看房态</button></div>
+    <nav class="admin-tabs" aria-label="Staff workspace">
+      <button type="button" id="rooms-tab" aria-controls="rooms-view" aria-pressed="true">Room Availability</button>
+      <button type="button" id="bookings-tab" aria-controls="bookings-view" aria-pressed="false">Manage Bookings</button>
+      <button type="button" id="payments-tab" aria-controls="payments-view" aria-pressed="false">Payment Transactions</button>
+    </nav>
+    <section id="rooms-view" aria-label="Room Availability">
+      <form id="range-form" class="admin-filters">
+        <div><label for="room-status">Status</label><select id="room-status">
+          <option value="">All statuses</option><option value="available">Available</option>
+          <option value="booked">Booked</option><option value="blocked">Blocked</option><option value="closed">Closed</option><option value="past">Past</option><option value="stayed">Stayed</option>
+        </select></div>
+        <div><label for="room-type">Room type</label><select id="room-type"><option value="">All types</option></select></div>
+        <div id="room-date-field"><label for="range-from">Date</label><input id="range-from" placeholder="YYYY-MM-DD" required></div>
+        <button type="submit" class="secondary">View</button>
       </form>
-      <div class="table-wrap" id="room-grid"></div>
-
-      <form id="update-form" class="panel" aria-labelledby="update-title">
-        <h3 id="update-title">修改某间房某一天</h3>
-        <p class="help-text">点上面表格里的格子可以自动填好房间和日期。改成「不可售」时，如果这天已经有人预订，系统会先列出受影响的订单，需要你再确认一次才会生效。</p>
-        <div class="field-row">
-          <div>
-            <label for="update-room">房间</label>
-            <select id="update-room" required></select>
-          </div>
-          <div>
-            <label for="update-date">日期</label>
-            <input id="update-date" type="date" required>
-          </div>
-          <div>
-            <label for="update-status">房态</label>
-            <select id="update-status" required>
-              <option value="AVAILABLE">可售</option>
-              <option value="BLOCKED">不可售</option>
-            </select>
-          </div>
-          <div>
-            <label for="update-price">当天价格（元）</label>
-            <input id="update-price" type="number" min="1" max="100000" step="1" required>
-          </div>
-          <div><button type="submit">保存</button></div>
-        </div>
+      <form id="bulk-rate-form" class="admin-filters" hidden>
+        <div><label for="bulk-room-type">Room type</label><select id="bulk-room-type" required></select></div>
+        <div><label for="bulk-rate">Nightly rate (¥)</label><input id="bulk-rate" type="number" min="1" max="100000" step="1" required></div>
+        <button type="submit" class="secondary">Update Rates</button>
+        <span id="bulk-rate-date"></span>
       </form>
+      <div id="room-grid" role="region" aria-label="Rooms by floor"></div>
 
-      <div id="conflict-box" class="panel" role="alertdialog" aria-labelledby="conflict-title" aria-describedby="conflict-text" hidden>
-        <h3 id="conflict-title">需要确认：这天已经有人预订</h3>
+      <dialog id="room-editor" class="panel admin-dialog" aria-labelledby="update-title">
+        <form id="update-form">
+          <h2 id="update-title">Edit Room</h2>
+          <p id="update-summary"></p>
+          <p id="update-message" role="status"></p>
+          <div class="field-row">
+            <div><label for="update-status">Availability</label><select id="update-status" autofocus>
+              <option value="AVAILABLE">Available</option><option value="BLOCKED">Blocked</option>
+            </select></div>
+          </div>
+          <div class="admin-dialog-actions">
+            <button type="submit" id="save-room">Save</button>
+            <button type="button" id="close-room-editor" class="secondary">Close</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="conflict-box" class="panel" role="alertdialog" aria-labelledby="conflict-title" aria-describedby="conflict-text">
+        <h3 id="conflict-title">Confirm changes to a booked date</h3>
         <p id="conflict-text"></p>
         <ul id="conflict-list"></ul>
-        <p>确认后房态立即生效，系统会给这些客人各发一封通知邮件；之后请联系客人，按需要办理退款或取消。</p>
+        <p>Confirming updates availability immediately and emails the affected guests. Follow up with guests to arrange cancellations or refunds as needed.</p>
         <div class="field-row">
-          <div><button type="button" id="conflict-confirm" class="danger">确认修改并通知客人</button></div>
-          <div><button type="button" id="conflict-cancel" class="secondary">先不改</button></div>
+          <div><button type="button" id="conflict-confirm" class="danger">Confirm and Notify Guests</button></div>
+          <div><button type="button" id="conflict-cancel" class="secondary">Go Back</button></div>
         </div>
-      </div>
+      </dialog>
     </section>
 
-    <section aria-labelledby="bookings-title">
-      <h2 id="bookings-title">预订管理</h2>
-      <p><button type="button" id="reload-bookings" class="secondary">刷新订单列表</button></p>
-      <div class="table-wrap" id="booking-list"></div>
+    <section id="bookings-view" aria-label="Manage Bookings" hidden>
+      <div class="admin-filters">
+        <div><label for="booking-status-filter">Status</label><select id="booking-status-filter">
+          <option value="">All statuses</option><option value="RESERVED">Reserved</option>
+          <option value="CHECKED_IN">Checked in</option><option value="CHECKED_OUT">Checked out</option><option value="CANCELLED">Cancelled</option>
+        </select></div>
+        <div><label for="booking-type-filter">Room type</label><select id="booking-type-filter"><option value="">All types</option></select></div>
+        <div><label for="booking-sort">Sort by</label><select id="booking-sort">
+          <option value="bookingNo:desc">Booking reference ↓</option><option value="bookingNo:asc">Booking reference ↑</option>
+          <option value="checkIn:asc">Check-in ↑</option><option value="checkIn:desc">Check-in ↓</option>
+          <option value="checkOut:asc">Check-out ↑</option><option value="checkOut:desc">Check-out ↓</option>
+        </select></div>
+        <div><label for="booking-search">Search bookings</label><input id="booking-search" type="search" placeholder="Booking reference or guest"></div>
+        <button type="button" id="reload-bookings" class="secondary">Refresh</button>
+      </div>
+      <div class="table-wrap" id="booking-list" tabindex="0" role="region" aria-label="Booking results"></div>
 
-      <form id="booking-form" class="panel" aria-labelledby="booking-form-title">
-        <h3 id="booking-form-title">处理一张订单</h3>
+      <dialog id="booking-editor" class="panel admin-dialog" aria-labelledby="booking-form-title">
+      <form id="booking-form">
+        <h3 id="booking-form-title">Update a Booking</h3>
+        <p id="booking-message" role="status"></p>
         <div class="field-row">
           <div>
-            <label for="op-booking">订单号</label>
-            <input id="op-booking" required>
-            <p class="help-text">点订单列表里的「选择」可自动填入。</p>
+            <label for="op-booking">Booking reference</label>
+            <input id="op-booking" readonly>
           </div>
         </div>
         <fieldset class="field-row">
-          <legend>改住宿状态</legend>
+          <legend>Change Stay Status</legend>
           <div>
-            <label for="op-status">新状态</label>
+            <label for="op-status">New status</label>
             <select id="op-status">
-              <option value="CHECKED_IN">已入住</option>
-              <option value="CHECKED_OUT">已退房</option>
-              <option value="CANCELLED">已取消</option>
+              <option value="CHECKED_IN">Checked in</option>
+              <option value="CHECKED_OUT">Checked out</option>
+              <option value="CANCELLED">Cancelled</option>
             </select>
           </div>
-          <div><button type="button" id="op-status-btn">更新状态</button></div>
+          <div><button type="button" id="op-status-btn">Update Status</button></div>
         </fieldset>
         <fieldset class="field-row">
-          <legend>延住</legend>
-          <div>
-            <label for="op-checkout">新的退房日期</label>
+          <legend>Extend Stay</legend>
+          <div id="booking-date-field">
+            <label for="op-checkout">New check-out date</label>
             <input id="op-checkout" type="date">
           </div>
-          <div><button type="button" id="op-extend-btn">延住</button></div>
+          <div><button type="button" id="op-extend-btn">Extend Stay</button></div>
         </fieldset>
         <fieldset class="field-row">
-          <legend>退款</legend>
+          <legend>Full Refund</legend>
           <div>
-            <label for="op-refund-amount">退款金额（元）</label>
-            <input id="op-refund-amount" type="number" min="1" step="1">
-          </div>
-          <div>
-            <label for="op-refund-reason">原因</label>
+            <label for="op-refund-reason">Reason</label>
             <input id="op-refund-reason" maxlength="80">
           </div>
-          <div><button type="button" id="op-refund-btn" class="danger">退款</button></div>
+          <div><button type="button" id="op-refund-btn" class="danger">Refund in Full</button></div>
         </fieldset>
+        <div class="admin-dialog-actions"><button type="button" class="secondary" id="close-booking-editor">Close</button></div>
       </form>
+      </dialog>
+    </section>
+    <section id="payments-view" aria-label="Payment Transactions" hidden>
+      <div class="admin-filters">
+        <div><label for="payment-type">Type</label><select id="payment-type">
+          <option value="">All types</option><option value="BOOKING">Booking</option><option value="MEMBERSHIP">Membership</option>
+        </select></div>
+        <div><label for="payment-status">Status</label><select id="payment-status">
+          <option value="">All statuses</option><option value="pending">Pending</option><option value="paid">Paid</option>
+          <option value="closed">Cancelled / expired</option>
+          <option value="partial">Partially refunded</option><option value="refunded">Refunded</option>
+        </select></div>
+        <div><label for="payment-search">Search transactions</label>
+          <input id="payment-search" type="search" placeholder="Payment ID, reference or name"></div>
+        <button type="button" id="reload-payments" class="secondary">Refresh</button>
+      </div>
+      <p id="payment-summary" role="status" aria-live="polite"></p>
+      <div id="payment-list" class="table-wrap admin-table" tabindex="0" role="region" aria-label="Payment results"></div>
     </section>
   </div>
 </main>
 
-<footer>
-  <p class="help-text">遇到问题请看 <a href="/help.html">帮助页</a>。</p>
-</footer>
-
 <script src="/api.js"></script>
-<script src="/admin.js"></script>
+<script src="/date-picker.js?v=room-type-rates"></script>
+<script src="/admin.js?v=room-type-rates"></script>
 </body>
 </html>

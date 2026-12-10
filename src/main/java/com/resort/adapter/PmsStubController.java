@@ -1,13 +1,11 @@
 package com.resort.adapter;
 
 import com.resort.shared.ApiResponse;
-import com.resort.web.StubGate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -31,10 +29,7 @@ public class PmsStubController {
 
     /** C-18 · POST /api/pms/records */
     @PostMapping("/api/pms/records")
-    public ApiResponse<Object> record(
-            @RequestParam(name = "fail", required = false, defaultValue = "") String fail,
-            @Valid @RequestBody PmsRecordRequest body) {
-        StubGate.failIfRequested(fail);
+    public ApiResponse<Object> record(@Valid @RequestBody PmsRecordRequest body) {
         return ApiResponse.ok(pmsInterface.receiveRecord(body.recordType(), body.payload()));
     }
 }

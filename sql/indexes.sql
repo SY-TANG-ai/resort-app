@@ -20,3 +20,9 @@ CREATE INDEX idx_booking_status_checkin ON booking (status, check_in);
 
 -- 15 分钟未付取消：status = 'RESERVED' AND created_at < now - 15min
 CREATE INDEX idx_booking_status_created ON booking (status, created_at);
+
+-- Exact-match indexes for encrypted guest fields.
+CREATE INDEX idx_guest_name_lookup ON guest (name_lookup);
+CREATE INDEX idx_guest_identity_number_lookup ON guest (identity_number_lookup);
+CREATE INDEX idx_guest_phone_lookup ON guest (phone_lookup);
+CREATE INDEX idx_guest_email_lookup ON guest (email_lookup);

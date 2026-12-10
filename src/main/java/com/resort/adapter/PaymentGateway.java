@@ -6,13 +6,19 @@ import java.util.Map;
  * 支付 Port。订房支付与会员费/续费共用它（DS §3.2 / §4.2）。
  * P1 接支付宝开放平台沙箱：网关 openapi-sandbox.dl.alipaydev.com/gateway.do，
  * RSA2 强制；元 → 分的换算只允许在这个实现内部发生一次，结果不回流到领域层。
- * cloud 回调只触发主动查询，不写订单状态。
+ * 网关自身不写任何业务状态：付款是否成立只看 {@link #query}，退款是否落库由 Service 决定。
  */
 public interface PaymentGateway {
 
     Object pay(Map<String, Object> request);
 
     Object query(int paymentId);
+
+    /**
+     * 退款（C-16 / FR-20 / DS-EXT-03）。真实实现走 `alipay.trade.refund`，
+     * 失败（code≠10000）抛 {@link IllegalStateException}；调用方只在调用成功返回后才写 refund 表。
+     */
+    Object refund(int paymentId, int amount);
 
     /**
      * 支付宝异步通知验签（RSA2）。回调是唯一不经过 envelope 的入口，所以安全门只有这一道：

@@ -19,17 +19,10 @@ import java.util.Map;
  * C-01 ~ C-05 五个会员端点（api-contract.md §4）。请求字段见契约 §4.1，DTO 在 MemberDtos。
  *
  * Controller 只做三件事：接收并校验请求（@Valid）、检查登录、把返回值包进 envelope。
- * 业务规则全在 MemberService；本类不读 StubFixtures，也没有 ?fail 后门（开发指南 §4 判定标准第 4 条）。
+ * 业务规则全在 MemberService；本类没有任何调试后门。
  */
 @RestController
 public class MemberController {
-
-    /**
-     * 会员状态在 session 里的键。DS-RUN-06 / FR-10 要求支付成功后当前 session 立刻反映 ACTIVE，
-     * 而 web/SessionGuard 属成员 2，集成时这两个常量应挪进去，这里先放在本类内避免越界。
-     */
-    private static final String SESSION_MEMBER_STATUS = "memberStatus";
-    private static final String SESSION_MEMBER_EXPIRY = "memberExpiry";
 
     private final MemberService memberService;
     /**
@@ -42,36 +35,6 @@ public class MemberController {
     public MemberController(MemberService memberService, Clock clock) {
         this.memberService = memberService;
         this.clock = clock;
-    }
-
-    /** C-01 · POST /api/members/register */
-    @PostMapping("/api/members/register")
-    public ApiResponse<Object> register(@Valid @RequestBody MemberDtos.RegisterRequest body) {
-        Member member = memberService.register(body);
-        return ApiResponse.ok(row(
-                "memberId", member.getGuestId(),
-                "email", member.getEmail()));
-    }
-
-    /** C-02 · POST /api/members/login — 成功后把 memberId 与会员状态写进 session */
-    @PostMapping("/api/members/login")
-    public ApiResponse<Object> login(@Valid @RequestBody MemberDtos.LoginRequest body, HttpSession session) {
-        LoginResult result = memberService.login(body);
-        session.setAttribute(SessionGuard.MEMBER_ID, result.memberId());
-        session.setAttribute(SESSION_MEMBER_STATUS, result.active() ? Member.STATUS_ACTIVE : Member.STATUS_EXPIRED);
-        return ApiResponse.ok(row(
-                "memberId", result.memberId(),
-                "isMember", result.active(),
-                "resetOffered", result.resetOffered()));
-    }
-
-    /** C-03 · POST /api/members/password-reset — 邮件发临时密码 */
-    @PostMapping("/api/members/password-reset")
-    public ApiResponse<Object> resetPassword(@Valid @RequestBody MemberDtos.PasswordResetRequest body) {
-        boolean sent = memberService.requestPasswordReset(body);
-        return ApiResponse.ok(row(
-                "email", body.email(),
-                "sent", sent));
     }
 
     /** C-04 · POST /api/members/{id}/membership — 只能给自己买 */
@@ -100,8 +63,8 @@ public class MemberController {
 
     /** DS-RUN-06：购买/续费成功后刷新同一个 session，不用重新登录就能看到会员价。 */
     private void refreshMembershipSession(HttpSession session, Member member) {
-        session.setAttribute(SESSION_MEMBER_STATUS, member.getMembershipStatus());
-        session.setAttribute(SESSION_MEMBER_EXPIRY,
+        session.setAttribute(SessionGuard.MEMBER_STATUS, member.getMembershipStatus());
+        session.setAttribute(SessionGuard.MEMBER_EXPIRY,
                 member.getExpiryDate() == null ? null : member.getExpiryDate().toString());
     }
 

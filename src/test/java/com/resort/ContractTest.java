@@ -36,50 +36,67 @@ class ContractTest {
     @Autowired
     private TestRestTemplate rest;
 
-    /** S1：18 条端点在正确登录后全部可达，且恒三字段（ok / data / error 都存在）。 */
+    @Autowired
+    private com.resort.adapter.StubMailSender mail;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /** S1：20 条端点在正确登录后全部可达，且恒三字段（ok / data / error 都存在）；C-02 走 login 辅助，C-21 单列断言纯文本。 */
     @Test
     void everyContractEndpointIsReachableAndReturnsThreeFields() {
-        String memberCookie = login("/api/members/login", Map.of("email", "rose@example.com", "password", "Member@123"));
+        String memberCookie = login("/api/account/login", Map.of("email", "rose@example.com", "password", "Member@123"));
         String staffCookie = login("/api/staff/login", Map.of("username", "admin", "password", "Admin@123"));
 
-        // C-09 建单（不给 cookie = 匿名价）。Suite 房在 12-01 可订，1 晚 × 1200。
+        var stayFrom = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(4);
+        for (int offset = 0; offset < 4; offset++) {
+            jdbc.update("INSERT INTO room_availability (room_id, stay_date, status, price) VALUES (3, ?, 'AVAILABLE', 1200)",
+                    java.sql.Date.valueOf(stayFrom.plusDays(offset)));
+        }
+        // C-09 使用有效会员账号建单，入住人独立保存。
         Map<String, Object> createBody = new LinkedHashMap<>();
         createBody.put("name", "契约测试客");
         createBody.put("identityNumber", "ID-CONTRACT-01");
         createBody.put("phone", "13900000000");
         createBody.put("email", "contract@example.com");
         createBody.put("roomType", "Suite");
-        createBody.put("checkIn", "2026-12-01");
-        createBody.put("checkOut", "2026-12-02");
+        createBody.put("checkIn", stayFrom.toString());
+        createBody.put("checkOut", stayFrom.plusDays(1).toString());
         createBody.put("roomCount", 1);
-        Map<String, Object> created = dataOf(call("POST", "/api/bookings", createBody, null));
+        Map<String, Object> created = dataOf(call("POST", "/api/bookings", createBody, memberCookie));
         String bookingNo = String.valueOf(created.get("bookingNo"));
         int total = ((Number) created.get("total")).intValue();
 
         // 其余端点按依赖顺序逐条打点，每条都必须 200 + 三字段 + ok=true。
-        assertThreeFields(call("POST", "/api/members/register",
-                Map.of("email", "newbie@example.com", "password", "Passw0rd!", "name", "新客",
-                        "identityNumber", "ID-NEW-01", "phone", "13900000009"), null));
-        // 重置密码必须打刚注册的 newbie，不能打 rose——否则会改掉 rose 的密码，后面所有登录用例全挂
-        assertThreeFields(call("POST", "/api/members/password-reset", Map.of("email", "newbie@example.com"), null));
-        assertThreeFields(call("POST", "/api/members/1/membership", Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie));
-        assertThreeFields(call("POST", "/api/members/1/renew", Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie));
+        assertThreeFields(call("POST", "/api/account/register",
+                Map.of("email", "newbie@example.com", "password", "Passw0rd!"), null));
+        var letter = mail.outbox().stream().filter(m -> m.to().equals("newbie@example.com")).reduce((first, second) -> second).orElseThrow();
+        String code = letter.body().lines().findFirst().orElseThrow().split(": ")[1];
+        assertThreeFields(call("POST", "/api/account/verify", Map.of("email", "newbie@example.com", "code", code), null));
+        String newbieCookie = login("/api/account/login", Map.of("email", "newbie@example.com", "password", "Passw0rd!"));
+        assertThreeFields(call("POST", "/api/account/reset-request", Map.of("email", "newbie@example.com"), null));
+        assertThreeFields(call("POST", "/api/account/membership",
+                Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), newbieCookie));
+        assertThreeFields(call("POST", "/api/members/1/renew",
+                Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie));
         assertThreeFields(call("GET", "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1", null, null));
         assertThreeFields(call("PATCH", "/api/rooms/1/availability",
-                Map.of("date", "2026-12-03", "status", "AVAILABLE", "price", 800), staffCookie));   // 契约 §4.1：date/status/price 必填
+                Map.of("date", java.time.LocalDate.now().plusDays(1).toString(), "status", "AVAILABLE", "price", 800), staffCookie));   // 契约 §4.1：date/status/price 必填
 
-        assertThreeFields(call("GET", "/api/bookings/" + bookingNo + "?identityNumber=ID-CONTRACT-01", null, null));
+        assertThreeFields(call("GET", "/api/bookings/" + bookingNo, null, memberCookie));
         assertThreeFields(call("PATCH", "/api/bookings/" + bookingNo + "/extend",
-                Map.of("newCheckOut", "2026-12-03"), null));
-        assertThreeFields(call("POST", "/api/payments",
-                Map.of("bookingNo", bookingNo, "method", "Alipay", "amount", total), null));
-        assertThreeFields(call("GET", "/api/payments/1/query", null, null));            // seed 的 payment 1
+                Map.of("newCheckOut", stayFrom.plusDays(2).toString()), staffCookie));
+        int paymentId = ((Number) dataOf(call("POST", "/api/payments",
+                Map.of("bookingNo", bookingNo, "method", "Alipay", "amount", total), memberCookie)).get("paymentId")).intValue();
+        assertThreeFields(call("GET", "/api/payments/" + paymentId + "/query", null, memberCookie));
         assertThreeFields(call("GET", "/api/admin/bookings", null, staffCookie));
+        assertThreeFields(call("GET", "/api/admin/rooms?from=2026-12-01&to=2026-12-02", null, staffCookie));
         assertThreeFields(call("PATCH", "/api/bookings/" + bookingNo + "/status",
                 Map.of("status", "CHECKED_IN"), staffCookie));
         // C-11 取消改用 seed 单 R20261118001（RESERVED）：上面新单已迁到 CHECKED_IN，不能再取消
-        assertThreeFields(call("POST", "/api/bookings/R20261118001/cancel",
-                Map.of("identityNumber", "ID-2024141520286"), null));
+        jdbc.update("INSERT INTO account_booking (booking_id, account_id) SELECT 1, account_id FROM account WHERE email = ?",
+                "rose@example.com");
+        assertThreeFields(call("POST", "/api/bookings/R20261118001/cancel", null, memberCookie));
         assertThreeFields(call("POST", "/api/bookings/R20261118001/refund",
                 Map.of("amount", 1440, "reason", "CANCELLED"), staffCookie));
 
@@ -88,6 +105,8 @@ class ContractTest {
                 Map.of("recordType", "ROOM_CHANGE", "payload", Map.of()), null));
         assertThreeFields(call("POST", "/api/staff/login",
                 Map.of("username", "admin", "password", "Admin@123"), null));
+        // C-23 登出放最后：它会清掉 staffCookie 的 role，之后再无 staff 调用
+        assertThreeFields(call("POST", "/api/staff/logout", Map.of(), staffCookie));
     }
 
     /**
@@ -114,22 +133,30 @@ class ContractTest {
                 "必须是 text/plain，实际：" + res.getHeaders().getContentType());
     }
 
-    /** S2：查不到房是正常结果，返回空数组而不是业务失败。 */
+    /** S2：查不到房是正常结果，返回空数组而不是业务失败（seed 只开放到 12 月，取 2027 年即无任何可售房型）。 */
     @Test
     void s2EmptyResultIsEmptyArrayNotAnError() {
         Map body = rest.getForEntity(
-                "/api/rooms/search?checkIn=2026-12-01&checkOut=2026-12-03&roomCount=1&empty=true", Map.class).getBody();
+                "/api/rooms/search?checkIn=2027-01-01&checkOut=2027-01-03&roomCount=1", Map.class).getBody();
         assertNotNull(body);
         assertEquals(Boolean.TRUE, body.get("ok"));
         assertTrue(((List) body.get("data")).isEmpty());
         assertNull(body.get("error"));
     }
 
-    /** S3：业务失败仍走 HTTP 200 + envelope，error.code 必须是契约里的合法错误码。 */
+    /** S3：业务失败仍走 HTTP 200 + envelope，error.code 必须是契约里的合法错误码（提交金额与订单总额不符）。 */
     @Test
     void s3BusinessFailureUsesEnvelopeAndKnownCode() {
-        ResponseEntity<Map> res = call("POST", "/api/payments?fail=AMOUNT_MISMATCH",
-                Map.of("bookingNo", "R20261118001", "method", "Alipay", "amount", 1440), null);
+        String cookie = login("/api/account/login", Map.of("email", "rose@example.com", "password", "Member@123"));
+        var date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(2);
+        jdbc.update("INSERT INTO room_availability (room_id, stay_date, status, price) VALUES (2, ?, 'AVAILABLE', 500)",
+                java.sql.Date.valueOf(date));
+        String bookingNo = (String) dataOf(call("POST", "/api/bookings", Map.of(
+                "name", "Amount Test", "identityNumber", "CONTRACT-AMOUNT-ID", "phone", "13900000000",
+                "email", "amount@example.test", "roomType", "Standard", "roomCount", 1,
+                "checkIn", date.toString(), "checkOut", date.plusDays(1).toString()), cookie)).get("bookingNo");
+        ResponseEntity<Map> res = call("POST", "/api/payments",
+                Map.of("bookingNo", bookingNo, "method", "Alipay", "amount", 1), cookie);
         assertEquals(200, res.getStatusCode().value());
         Map body = res.getBody();
         assertEquals(Boolean.FALSE, body.get("ok"));
@@ -143,7 +170,7 @@ class ContractTest {
     @Test
     void httpStatusCodesFollowContract() {
         assertError(call("GET", "/api/nope", null, null), 404, "NOT_FOUND");
-        assertError(call("GET", "/api/bookings", null, null), 405, "METHOD_NOT_ALLOWED");
+        assertError(call("GET", "/api/payments", null, null), 405, "METHOD_NOT_ALLOWED");
         assertError(call("GET", "/api/payments/abc/query", null, null), 400, "VALIDATION_ERROR");
         assertError(call("GET", "/api/rooms/search?checkIn=2026-12-01", null, null), 400, "VALIDATION_ERROR");
 
@@ -179,7 +206,7 @@ class ContractTest {
         assertError(call("POST", "/api/members/1/membership",
                 Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), null), 200, "NOT_LOGGED_IN");
 
-        String memberCookie = login("/api/members/login", Map.of("email", "rose@example.com", "password", "Member@123"));
+        String memberCookie = login("/api/account/login", Map.of("email", "rose@example.com", "password", "Member@123"));
         assertError(call("POST", "/api/members/2/renew",
                 Map.of("method", "Alipay", "amount", 100, "plan", "YEAR"), memberCookie), 200, "NOT_LOGGED_IN");
         assertError(call("GET", "/api/admin/bookings", null, memberCookie), 200, "NOT_STAFF");
@@ -191,7 +218,7 @@ class ContractTest {
     /** NFR-03：密码哈希绝不出现在任何响应里（Member 域实现后才真正有意义）。 */
     @Test
     void passwordNeverAppearsInMemberResponses() {
-        ResponseEntity<Map> res = call("POST", "/api/members/login",
+        ResponseEntity<Map> res = call("POST", "/api/account/login",
                 Map.of("email", "rose@example.com", "password", "Member@123"), null);
         String raw = String.valueOf(res.getBody());
         assertEquals(Boolean.TRUE, res.getBody().get("ok"), raw);

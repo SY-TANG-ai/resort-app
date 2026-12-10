@@ -42,7 +42,7 @@ import static org.mockito.Mockito.verify;
  */
 @JdbcTest
 @ActiveProfiles("test")
-@Import({BookingRepository.class, PaymentRepository.class})
+@Import({BookingRepository.class, PaymentRepository.class, com.resort.shared.BookingNumberProtection.class})
 @Sql(scripts = "classpath:db/schema.sql")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class BookingExpiryServiceTest {
@@ -111,8 +111,7 @@ class BookingExpiryServiceTest {
     @DisplayName("已处理付款的订单永不因超时被取消（无论过了多久）")
     void paidBookingIsNeverCancelled() {
         int bookingId = givenReservedBooking(1, "R-EXPIRY-PAID");
-        int paymentId = paymentRepository.nextPaymentId();
-        paymentRepository.insertPendingBookingPayment(paymentId, bookingId, 800, "Alipay");
+        int paymentId = paymentRepository.insertPendingBookingPayment(bookingId, 800, "Alipay");
         paymentRepository.markProcessed(paymentId);
 
         int cancelled = service.expireUnpaidBookings(CREATED_AT.plusHours(1));
@@ -126,8 +125,7 @@ class BookingExpiryServiceTest {
     @DisplayName("取消前先主动查一次网关：pending 付款会被 query，仍未付才取消")
     void pendingPaymentIsQueriedBeforeCancelling() {
         int bookingId = givenReservedBooking(1, "R-EXPIRY-PENDING");
-        int paymentId = paymentRepository.nextPaymentId();
-        paymentRepository.insertPendingBookingPayment(paymentId, bookingId, 800, "Alipay");
+        int paymentId = paymentRepository.insertPendingBookingPayment(bookingId, 800, "Alipay");
 
         int cancelled = service.expireUnpaidBookings(CREATED_AT.plusMinutes(15));
 
@@ -138,18 +136,19 @@ class BookingExpiryServiceTest {
 
     // ------------------------------------------------------------------ 工具
 
-    /** 造一单 CREATED_AT 下单的 RESERVED 订单，占住 room 1 的 12-01 一晚。 */
-    private int givenReservedBooking(int bookingId, String number) {
+    /** 造一单 CREATED_AT 下单的 RESERVED 订单，占住 room 1 的 12-01 一晚；返回 booking 的自增主键。 */
+    private int givenReservedBooking(int guestId, String number) {
         jdbc.update("INSERT INTO guest (guest_id, name, identity_number, phone, email) VALUES (?, ?, ?, ?, ?)",
-                bookingId, "测试客" + bookingId, "ID-" + bookingId, "13900000000", bookingId + "@example.com");
+                guestId, "测试客" + guestId, "ID-" + guestId, "13900000000", guestId + "@example.com");
         jdbc.update("INSERT INTO room (room_id, room_number, room_type, capacity, standard_price) VALUES (?, ?, ?, ?, ?)",
                 1, "R-1", "Deluxe", 2, 800);
         jdbc.update("INSERT INTO room_availability (room_id, stay_date, status, price) VALUES (?, ?, 'AVAILABLE', ?)",
                 1, Date.valueOf(N1), 800);
-        bookingRepository.insertBooking(new Booking(bookingId, number, bookingId, "Deluxe", N1, N2, 1, "WEB", "",
-                800, BookingStatus.RESERVED, CREATED_AT));
-        bookingRepository.insertNights(List.of(new BookingNight(bookingId, 1, N1)));
-        return bookingId;
+        Booking booking = new Booking(0, number, guestId, "Deluxe", N1, N2, 1, "WEB", "",
+                800, BookingStatus.RESERVED, CREATED_AT);
+        bookingRepository.insertBooking(booking);
+        bookingRepository.insertNights(List.of(new BookingNight(booking.getBookingId(), 1, N1)));
+        return booking.getBookingId();
     }
 
     private BookingStatus statusOf(String bookingNumber) {

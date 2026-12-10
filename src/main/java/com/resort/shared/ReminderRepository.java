@@ -1,9 +1,13 @@
 package com.resort.shared;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,18 +26,20 @@ public class ReminderRepository {
     }
 
     private final JdbcTemplate jdbc;
+    private final BookingNumberProtection numbers;
 
-    public ReminderRepository(JdbcTemplate jdbc) {
+    public ReminderRepository(JdbcTemplate jdbc, BookingNumberProtection numbers) {
         this.jdbc = jdbc;
+        this.numbers = numbers;
     }
 
     /** 在 checkInDate 入住、状态仍是 RESERVED 的订单（已取消 / 已入住的不提醒），按订单 ID 排序。 */
     public List<DueBooking> findDueBookings(LocalDate checkInDate) {
-        return jdbc.query("SELECT b.booking_id, b.booking_number, g.name, g.email, b.room_type, "
-                        + "b.check_in, b.check_out, b.room_count FROM booking b "
+        return jdbc.query("SELECT b.booking_id, b.booking_number_encrypted, g.name, g.email, b.room_type, "
+                        + "b.check_in, b.check_out, b.room_count, b.pii_key_version FROM booking b "
                         + "JOIN guest g ON g.guest_id = b.guest_id "
                         + "WHERE b.status = 'RESERVED' AND b.check_in = ? ORDER BY b.booking_id",
-                (rs, rowNum) -> new DueBooking(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                (rs, rowNum) -> new DueBooking(rs.getInt(1), numbers.read(rs, rs.getInt(1)), rs.getString(3), rs.getString(4),
                         rs.getString(5), rs.getDate(6).toLocalDate(), rs.getDate(7).toLocalDate(), rs.getInt(8)),
                 Date.valueOf(checkInDate));
     }
@@ -50,14 +56,24 @@ public class ReminderRepository {
         return count == null ? 0 : count;
     }
 
-    /** 记一次发信结果，返回新行的 reminder_id。主键规则与其他表一致：MAX + 1。 */
+    /** 记一次发信结果，返回新行的 reminder_id（数据库 AUTO_INCREMENT 生成）。 */
     public int insertDelivery(int bookingId, LocalDate sendDate, ReminderDeliveryStatus status, LocalDateTime attemptedAt) {
-        Integer max = jdbc.queryForObject("SELECT COALESCE(MAX(reminder_id), 0) FROM reminder", Integer.class);
-        int id = (max == null ? 0 : max) + 1;
-        jdbc.update("INSERT INTO reminder (reminder_id, booking_id, send_date, delivery_status, attempted_at) "
-                        + "VALUES (?, ?, ?, ?, ?)",
-                id, bookingId, Date.valueOf(sendDate), status.name(), Timestamp.valueOf(attemptedAt));
-        return id;
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO reminder (booking_id, send_date, delivery_status, attempted_at) VALUES (?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS);
+            ps.setInt(1, bookingId);
+            ps.setDate(2, Date.valueOf(sendDate));
+            ps.setString(3, status.name());
+            ps.setTimestamp(4, Timestamp.valueOf(attemptedAt));
+            return ps;
+        }, keyHolder);
+        Number key = keyHolder.getKey();
+        if (key == null) {
+            throw new IllegalStateException("插入 reminder 后未取回自增主键");
+        }
+        return key.intValue();
     }
 
     public List<Reminder> findByBooking(int bookingId) {

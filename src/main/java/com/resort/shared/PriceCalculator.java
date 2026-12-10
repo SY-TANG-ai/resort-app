@@ -30,9 +30,9 @@ public class PriceCalculator {
         }
         int sum = 0;
         for (int price : nightlyPrices) {
-            sum += price;
+            sum = Math.addExact(sum, price);
         }
-        int total = sum * roomCount;
+        int total = Math.multiplyExact(sum, roomCount);
         return activeMember ? discount(total) : total;
     }
 

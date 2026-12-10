@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @JdbcTest
 @ActiveProfiles("test")
-@Import(RoomRepository.class)
+@Import({RoomRepository.class, com.resort.shared.BookingNumberProtection.class})
 @Sql(scripts = "classpath:db/schema.sql")
 class RoomRepositoryTest {
 
@@ -192,14 +192,18 @@ class RoomRepositoryTest {
         return id;
     }
 
+    @Autowired
+    private com.resort.shared.BookingNumberProtection bookingNumbers;
+
     private void booking(int id, String number, String status, LocalDate checkIn, LocalDate checkOut) {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM guest WHERE guest_id = 1", Integer.class) == 0) {
             guest(1, "王舒仪", "rose@example.com");
         }
-        jdbc.update("INSERT INTO booking (booking_id, booking_number, guest_id, room_type, check_in, check_out, room_count, "
-                        + "source, special_requests, total, status, created_at) VALUES (?, ?, 1, 'Deluxe', ?, ?, 1, 'WEB', '', 800, ?, "
+        jdbc.update("INSERT INTO booking (booking_id, booking_number_encrypted, booking_number_lookup, pii_key_version, guest_id, room_type, check_in, check_out, room_count, "
+                        + "source, special_requests, total, status, created_at) VALUES (?, ?, ?, ?, 1, 'Deluxe', ?, ?, 1, 'WEB', '', 800, ?, "
                         + "TIMESTAMP '2026-11-20 10:00:00')",
-                id, number, Date.valueOf(checkIn), Date.valueOf(checkOut), status);
+                id, bookingNumbers.encrypt(id, number), bookingNumbers.lookup(number),
+                com.resort.shared.BookingNumberProtection.KEY_VERSION, Date.valueOf(checkIn), Date.valueOf(checkOut), status);
     }
 
     private int count(String table) {

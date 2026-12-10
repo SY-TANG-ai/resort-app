@@ -1,0 +1,10 @@
+类别,Test ID,Requirement ID,用例,层级,状态,原因,是否可本地完成,归属,计划阶段,记录来源
+真实支付,TC-MB-EXT-SANDBOX,FR-03 / DS-EXT-03,真实支付宝沙箱联调（沙箱下单→付款→C-21 回调→主动查询全链路）,External,BLOCKED,未执行：沙箱账号与密钥留到云端阶段；本地 mock 与契约测试已就绪,否,成员 1,云端阶段（P7 部署 / P8 复验）,test-report/evidence/member-1/M1-member-results.csv 第 82 行
+真实支付,TC-MB-PERF-01,DS-PERF-02,支付计时（平均 ≤1 秒、单次 ≤5 秒）,System,BLOCKED,未执行：真实网关未接入，Stub 计时无意义,否,成员 1,云端阶段（P8 复验）,test-report/evidence/member-1/M1-member-results.csv 第 86 行
+真实邮件,TC-DS-EXT-04-EXT,DS-EXT-04,DirectMail 真实发信（@Tag external 发送入住提醒）,External,BLOCKED,未配置 DirectMail 账号与发信域名，被条件注解跳过（全量 mvn test 唯一跳过项）,否,成员 3,云端阶段（P8 复验）,test-report/evidence/member-3/M3-system-results.csv 第 12 行
+云端,TC-DS-EXT-CLOUD,DS-EXT-07,云 profile / ECS / MySQL / Nginx HTTPS（HTTPS、环境变量、日志脱敏）,Cloud,NOT RUN,deploy 脚本仅做过语法检查，从未在真实 ECS 执行,否,全员,云端阶段（P7 S22）,Stage3/Test-Plan-and-Test-Report.md Appendix A
+云端,NFR-04-云端复验,NFR-04 / DS-EXT-CLOUD,云端部署后复验（启动、数据恢复、性能与 HTTPS 复验）,Cloud,NOT RUN,依赖真实云端环境,否,全员,云端阶段（P8 S23~S25）,补充待办.md 第七节
+手工,TC-DS-UI-A11Y-04,DS-UI-07,读屏软件实际朗读（VoiceOver）走查结果区与冲突确认框,Manual,NOT RUN,只做了结构检查（aria-live / role / label），未用真实读屏软件,是,成员 3,待排期（可本地补做）,test-report/evidence/member-3/M3-system-results.csv 第 11 行
+手工,TC-DS-UI-BROWSER,DS-UI-01 / DS-UI-07,浏览器兼容（Chrome + Safari 冒烟）,Manual,NOT RUN,Chrome 已用 Puppeteer 覆盖，Safari 未跑,是,成员 3,待排期（可本地补做）,Stage3/Test-Plan-and-Test-Report.md Appendix A
+结构,TC-DS-ARCH,DS-ARCH-01,架构与包依赖分层（ArchUnit 切片检查）,Component,NOT RUN,仓库内无 ArchUnit 依赖与用例,是,成员 2,待排期（可本地补做）,Stage3/Test-Plan-and-Test-Report.md Appendix A
+结构,TC-DS-UI-FORMAT,契约 §1.3,格式一致性（ISO 日期、整数元金额）的独立用例,System,NOT RUN,无独立用例，仅散见于各用例断言,是,成员 2,待排期（可本地补做）,Stage3/Test-Plan-and-Test-Report.md Appendix A

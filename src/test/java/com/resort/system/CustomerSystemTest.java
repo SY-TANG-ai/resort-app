@@ -2,6 +2,8 @@ package com.resort.system;
 
 import com.resort.booking.BookingExpiryService;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.http.HttpHeaders;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,13 +47,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 并给 DS-PERF-01 计时。数据全部由 {@code customer-system-seed.sql} 自建，方法后清理，
  * 不依赖 seed.sql（dev 演示数据）和成员 1/3 的任何结果。
  *
- * 说明：C-07 搜房 / C-08 房态写入属 Management 域，当前仍是 StubFixtures；本类只用它们验证「可达」，
- * 真实的房态刷新（NFR-05 端到端）与会员价显示（NFR-02）待在成员 3/1 的实现后再复验，日志记 BLOCKED。
+ * 说明：C-07 搜房 / C-08 房态写入已由成员 3 换成真实实现（RoomService + RoomRepository），本类可直接使用；
+ * 真实的房态刷新（NFR-05 端到端）与会员价显示（NFR-02）已在对应系统测试中复验。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 @Sql(scripts = "classpath:sql/customer-system-seed.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
 class CustomerSystemTest {
+    @Autowired
+    private com.resort.shared.BookingNumberProtection bookingNumbers;
 
     private static final String N10 = "2026-12-10";
     private static final String N11 = "2026-12-11";
@@ -66,6 +70,17 @@ class CustomerSystemTest {
     @Autowired
     private BookingExpiryService expiryService;
 
+    private String guestCookie;
+
+    @BeforeEach
+    void signIn() {
+        jdbc.update("INSERT INTO account (email,password_hash,verified) VALUES (?,?,TRUE)",
+                "customer-system@example.test", "$2a$10$hTXzVnv87v0.YC6TVXG8kuZSQP0QgtFCznSBdg8FZgZ/kSCmwwCry");
+        var response = rest.postForEntity("/api/account/login",
+                Map.of("email", "customer-system@example.test", "password", "Member@123"), Map.class);
+        guestCookie = response.getHeaders().getFirst(HttpHeaders.SET_COOKIE).split(";")[0];
+    }
+
     @AfterEach
     void cleanUp() {
         jdbc.execute("DELETE FROM refund");
@@ -73,6 +88,7 @@ class CustomerSystemTest {
         jdbc.execute("DELETE FROM booking_night");
         jdbc.execute("DELETE FROM reminder");
         jdbc.execute("DELETE FROM booking");
+        jdbc.update("DELETE FROM account WHERE email = ?", "customer-system@example.test");
         jdbc.execute("DELETE FROM member");
         jdbc.execute("DELETE FROM guest");
         jdbc.execute("DELETE FROM room_availability");
@@ -95,7 +111,7 @@ class CustomerSystemTest {
         assertEquals(800, ((Number) created.get("total")).intValue());
 
         // 3. 查单：订单号 + 证件号同时对上才返回
-        Map<String, Object> found = dataOf(get("/api/bookings/" + bookingNo + "?identityNumber=ID-SYS-01"));
+        Map<String, Object> found = dataOf(get("/api/bookings/" + bookingNo));
         assertEquals("RESERVED", found.get("status"));
         assertEquals(800, ((Number) found.get("total")).intValue());
 
@@ -111,7 +127,7 @@ class CustomerSystemTest {
 
         // 6. 取消：RESERVED → CANCELLED，房晚释放
         Map<String, Object> cancelled = dataOf(post("/api/bookings/" + bookingNo + "/cancel",
-                Map.of("identityNumber", "ID-SYS-01")));
+                Map.of()));
         assertEquals("CANCELLED", cancelled.get("status"));
         assertEquals(0, countNights(bookingNo), "取消后必须删除 booking_night 释放房晚");
     }
@@ -157,7 +173,7 @@ class CustomerSystemTest {
         String bookingNo = String.valueOf(dataOf(post("/api/bookings", booking("ID-PERF-01", "Deluxe", N10, N11)))
                 .get("bookingNo"));
         String searchPath = "/api/rooms/search?checkIn=" + N10 + "&checkOut=" + N11 + "&roomCount=1";
-        String getPath = "/api/bookings/" + bookingNo + "?identityNumber=ID-PERF-01";
+        String getPath = "/api/bookings/" + bookingNo;
 
         for (int i = 0; i < 3; i++) {   // 预热，丢掉 JIT / 连接池首次开销
             get(searchPath);
@@ -208,8 +224,8 @@ class CustomerSystemTest {
     void pendingPaymentIsRecoveredFromDatabase() {
         String bookingNo = String.valueOf(dataOf(post("/api/bookings", booking("ID-ADD-03", "Suite", N11, N12)))
                 .get("bookingNo"));
-        int bookingId = jdbc.queryForObject("SELECT booking_id FROM booking WHERE booking_number = ?",
-                Integer.class, bookingNo);
+        int bookingId = jdbc.queryForObject("SELECT booking_id FROM booking WHERE booking_number_lookup = ?",
+                Integer.class, bookingNumbers.lookup(bookingNo));
 
         // 直接写库构造「上一进程留下的」待支付订单：pending payment + created_at 已超 15 分钟
         jdbc.update("INSERT INTO payment (payment_id, booking_id, member_id, amount, payment_method, is_processed) "
@@ -246,11 +262,15 @@ class CustomerSystemTest {
     }
 
     private ResponseEntity<Map> get(String path) {
-        return rest.exchange(path, HttpMethod.GET, HttpEntity.EMPTY, Map.class);
+        HttpHeaders headers = new HttpHeaders();
+        if (!path.startsWith("/api/rooms/search")) headers.set(HttpHeaders.COOKIE, guestCookie);
+        return rest.exchange(path, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
     }
 
     private ResponseEntity<Map> post(String path, Object body) {
-        HttpEntity<Object> entity = new HttpEntity<>(body);
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.COOKIE, guestCookie);
+        HttpEntity<Object> entity = new HttpEntity<>(body, headers);
         return rest.exchange(path, HttpMethod.POST, entity, Map.class);
     }
 
@@ -274,11 +294,12 @@ class CustomerSystemTest {
 
     private int countNights(String bookingNo) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM booking_night bn JOIN booking b "
-                + "ON b.booking_id = bn.booking_id WHERE b.booking_number = ?", Integer.class, bookingNo);
+                + "ON b.booking_id = bn.booking_id WHERE b.booking_number_lookup = ?", Integer.class, bookingNumbers.lookup(bookingNo));
     }
 
     private static void writeCsv(String fileName, List<String> lines) throws IOException {
-        Path dir = Paths.get("test-report", "evidence", "member-2");
+        // 写进 target/：构建产物目录，已被 .gitignore 排除，避免每次 mvn test 弄脏 git status（R5）。
+        Path dir = Paths.get("target", "evidence", "member-2");
         Files.createDirectories(dir);
         Files.write(dir.resolve(fileName), lines, StandardCharsets.UTF_8);
     }

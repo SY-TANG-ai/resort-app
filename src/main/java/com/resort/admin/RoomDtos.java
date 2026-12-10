@@ -22,13 +22,16 @@ public final class RoomDtos {
     public record UpdateRoomRequest(
             @NotNull LocalDate date,
             @NotNull RoomAvailabilityStatus status,
-            @NotNull @Min(value = 1, message = "价格至少 1 元") @Max(value = 100000, message = "价格不能超过 100000 元") Integer price,
+            @Min(1) @Max(100000) Integer price,
             Boolean confirmed) {
 
         public boolean isConfirmed() {
             return Boolean.TRUE.equals(confirmed);
         }
     }
+
+    public record UpdateRateRequest(@NotNull LocalDate date, @NotBlank String roomType,
+                                    @NotNull @Min(1) @Max(100000) Integer price) {}
 
     /** C-19 管理员登录。 */
     public record StaffLoginRequest(@NotBlank String username, @NotBlank String password) {
@@ -39,7 +42,7 @@ public final class RoomDtos {
      * memberPrice 恒为 90% 的金额（契约 §1.3：memberPrice 恒为金额）；appliedPrice 是当前访客实际适用的价格。
      */
     public record RoomOfferView(String roomType, int price, int memberPrice, int appliedPrice,
-                                int available, int nights) {
+                                int available, int nights, int standardTotal, int memberTotal) {
     }
 
     /** C-08 返回：受影响订单号、这次是否已写库，以及确认后通知了几位客人。 */
@@ -49,6 +52,7 @@ public final class RoomDtos {
 
     /** C-22 管理页房态表的一格：某房某天。bookingNo 为空表示没人订。 */
     public record RoomDayView(int roomId, String roomNumber, String roomType, LocalDate date,
-                              String status, Integer price, String bookingNo) {
+                              String status, Integer price, String bookingNo, String guestName,
+                              LocalDate checkIn, LocalDate checkOut, String bookingStatus) {
     }
 }

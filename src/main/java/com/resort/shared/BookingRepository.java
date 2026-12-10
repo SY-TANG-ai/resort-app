@@ -1,10 +1,14 @@
 package com.resort.shared;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -25,18 +29,18 @@ import java.util.Optional;
 public class BookingRepository {
 
     private static final String COLUMNS =
-            "booking_id, booking_number, guest_id, room_type, check_in, check_out, "
+            "booking_id, booking_number_encrypted, pii_key_version, guest_id, room_type, check_in, check_out, "
                     + "room_count, source, special_requests, total, status, created_at";
 
     /** 与 booking 表 join 时用带别名的列名，避免 guest_id 等同名列歧义。 */
     private static final String QUALIFIED_COLUMNS =
-            "b.booking_id, b.booking_number, b.guest_id, b.room_type, b.check_in, b.check_out, "
+            "b.booking_id, b.booking_number_encrypted, b.pii_key_version, b.guest_id, b.room_type, b.check_in, b.check_out, "
                     + "b.room_count, b.source, b.special_requests, b.total, b.status, b.created_at";
 
-    private static final RowMapper<Booking> ROW_MAPPER = (rs, rowNum) -> {
+    private Booking mapBooking(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
         Booking booking = new Booking();
         booking.setBookingId(rs.getInt("booking_id"));
-        booking.setBookingNumber(rs.getString("booking_number"));
+        booking.setBookingNumber(this.numbers.read(rs, booking.getBookingId()));
         booking.setGuestId(rs.getInt("guest_id"));
         booking.setRoomType(rs.getString("room_type"));
         booking.setCheckIn(rs.getDate("check_in").toLocalDate());
@@ -48,28 +52,47 @@ public class BookingRepository {
         booking.setStatus(BookingStatus.valueOf(rs.getString("status")));
         booking.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         return booking;
-    };
+    }
 
     private final JdbcTemplate jdbc;
+    private final BookingNumberProtection numbers;
 
-    public BookingRepository(JdbcTemplate jdbc) {
+    public BookingRepository(JdbcTemplate jdbc, BookingNumberProtection numbers) {
         this.jdbc = jdbc;
+        this.numbers = numbers;
     }
 
-    /** 下一个 booking_id。schema 不用 AUTO_INCREMENT（兼容 H2/MySQL 方言），所以由应用显式分配。 */
-    public int nextId() {
-        Integer max = jdbc.queryForObject("SELECT COALESCE(MAX(booking_id), 0) FROM booking", Integer.class);
-        return (max == null ? 0 : max) + 1;
-    }
-
-    public void insertBooking(Booking booking) {
-        jdbc.update("INSERT INTO booking (booking_id, booking_number, guest_id, room_type, check_in, check_out, "
-                        + "room_count, source, special_requests, total, status, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                booking.getBookingId(), booking.getBookingNumber(), booking.getGuestId(), booking.getRoomType(),
-                Date.valueOf(booking.getCheckIn()), Date.valueOf(booking.getCheckOut()), booking.getRoomCount(),
-                booking.getSource(), booking.getSpecialRequests(), booking.getTotal(), booking.getStatus().name(),
-                Timestamp.valueOf(booking.getCreatedAt()));
+    /**
+     * 插入订单，主键由数据库 AUTO_INCREMENT 生成后回写到对象，并返回该 id。
+     * 调用方用返回的 id / booking.getBookingId() 继续写 booking_night。
+     */
+    @Transactional
+    public int insertBooking(Booking booking) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO booking (guest_id, room_type, check_in, check_out, "
+                            + "room_count, source, special_requests, total, status, created_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
+            ps.setInt(1, booking.getGuestId());
+            ps.setString(2, booking.getRoomType());
+            ps.setDate(3, Date.valueOf(booking.getCheckIn()));
+            ps.setDate(4, Date.valueOf(booking.getCheckOut()));
+            ps.setInt(5, booking.getRoomCount());
+            ps.setString(6, booking.getSource());
+            ps.setString(7, booking.getSpecialRequests());
+            ps.setInt(8, booking.getTotal());
+            ps.setString(9, booking.getStatus().name());
+            ps.setTimestamp(10, Timestamp.valueOf(booking.getCreatedAt()));
+            return ps;
+        }, keyHolder);
+        Number key = keyHolder.getKey();
+        if (key == null) {
+            throw new IllegalStateException("插入 booking 后未取回自增主键");
+        }
+        booking.setBookingId(key.intValue());
+        storeNumber(booking.getBookingId(), booking.getBookingNumber());
+        return booking.getBookingId();
     }
 
     /** 一个事务里插入整单的全部房晚；任一 (room_id, stay_date) 冲突即抛异常，由上层回滚整单。 */
@@ -82,14 +105,54 @@ public class BookingRepository {
                 });
     }
 
+    public record RoomLine(String roomType, int roomCount, int total) {}
+
+    public void insertRoomLines(int bookingId, List<RoomLine> lines) {
+        jdbc.batchUpdate("INSERT INTO booking_room_type (booking_id, room_type, room_count, line_total) VALUES (?, ?, ?, ?)",
+                lines, lines.size(), (ps, line) -> {
+                    ps.setInt(1, bookingId);
+                    ps.setString(2, line.roomType());
+                    ps.setInt(3, line.roomCount());
+                    ps.setInt(4, line.total());
+                });
+    }
+
+    public List<RoomLine> findRoomLines(int bookingId) {
+        return jdbc.query("SELECT room_type, room_count, line_total FROM booking_room_type WHERE booking_id = ? ORDER BY room_type",
+                (row, index) -> new RoomLine(row.getString(1), row.getInt(2), row.getInt(3)), bookingId);
+    }
+
+    public void assignAccount(int bookingId, int accountId) {
+        jdbc.update("INSERT INTO account_booking (booking_id, account_id) VALUES (?, ?)", bookingId, accountId);
+    }
+
+    public List<Booking> findByAccount(int accountId) {
+        return jdbc.query("SELECT " + QUALIFIED_COLUMNS
+                        + " FROM booking b JOIN account_booking a ON a.booking_id = b.booking_id"
+                        + " WHERE a.account_id = ? ORDER BY b.created_at DESC, b.booking_id DESC",
+                this::mapBooking, accountId);
+    }
+
+    public boolean isOwnedBy(int bookingId, int accountId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM account_booking WHERE booking_id = ? AND account_id = ?",
+                Integer.class, bookingId, accountId);
+        return count != null && count == 1;
+    }
+
     public Optional<Booking> findByNumber(String bookingNumber) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM booking WHERE booking_number = ?", ROW_MAPPER, bookingNumber)
+        return jdbc.query("SELECT " + COLUMNS + " FROM booking WHERE booking_number_lookup = ?", this::mapBooking, numbers.lookup(bookingNumber))
+                .stream().findFirst();
+    }
+
+    public Optional<Booking> findByNumberForUpdate(String bookingNumber) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM booking WHERE booking_number_lookup = ? FOR UPDATE",
+                        this::mapBooking, numbers.lookup(bookingNumber))
                 .stream().findFirst();
     }
 
     /** 按主键查；AmountDue 的按 bookingID 查总价走这条（契约 §1.5 第 3 条：金额只存 booking.total）。 */
     public Optional<Booking> findById(int bookingId) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM booking WHERE booking_id = ?", ROW_MAPPER, bookingId)
+        return jdbc.query("SELECT " + COLUMNS + " FROM booking WHERE booking_id = ?", this::mapBooking, bookingId)
                 .stream().findFirst();
     }
 
@@ -99,30 +162,31 @@ public class BookingRepository {
                 Integer.class, bookingId);
     }
 
-    /** 订单号当天序号用：统计有多少个订单号以该前缀开头（契约 §1.5 第 8 条）。 */
-    public int countByNumberPrefix(String prefix) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM booking WHERE booking_number LIKE ?",
-                Integer.class, prefix + "%");
-        return count == null ? 0 : count;
+    @Transactional
+    public long nextSequence(LocalDate day) {
+        Date date = Date.valueOf(day);
+        jdbc.update("INSERT INTO booking_sequence (booking_date, last_sequence) VALUES (?, 1) "
+                + "ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1", date);
+        return jdbc.queryForObject("SELECT last_sequence FROM booking_sequence WHERE booking_date = ?", Long.class, date);
     }
 
-    public boolean existsByNumber(String bookingNumber) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM booking WHERE booking_number = ?",
-                Integer.class, bookingNumber);
-        return count != null && count > 0;
+    public void storeNumber(int id, String number) {
+        jdbc.update("UPDATE booking SET booking_number_encrypted = ?, booking_number_lookup = ?, pii_key_version = ? WHERE booking_id = ?",
+                numbers.encrypt(id, number), numbers.lookup(number), BookingNumberProtection.KEY_VERSION, id);
     }
 
     /** 订单号与证件号必须同时对上（契约 §1.5/C-10）：任一不符都返回空，不区分哪项错。 */
     public Optional<Booking> findByNumberAndIdentity(String bookingNumber, String identityNumber) {
         return jdbc.query("SELECT " + QUALIFIED_COLUMNS
                         + " FROM booking b JOIN guest g ON g.guest_id = b.guest_id "
-                        + "WHERE b.booking_number = ? AND g.identity_number = ?",
-                ROW_MAPPER, bookingNumber, identityNumber)
+                        + "WHERE b.booking_number_lookup = ? AND g.identity_number = ?",
+                this::mapBooking, numbers.lookup(bookingNumber), identityNumber)
                 .stream().findFirst();
     }
 
+
     public List<Booking> list() {
-        return jdbc.query("SELECT " + COLUMNS + " FROM booking ORDER BY created_at DESC, booking_id DESC", ROW_MAPPER);
+        return jdbc.query("SELECT " + COLUMNS + " FROM booking ORDER BY created_at DESC, booking_id DESC", this::mapBooking);
     }
 
     public void updateStatus(int bookingId, BookingStatus status) {
@@ -149,6 +213,6 @@ public class BookingRepository {
                         + "AND NOT EXISTS (SELECT 1 FROM payment p "
                         + "WHERE p.booking_id = booking.booking_id AND p.is_processed = 1) "
                         + "ORDER BY created_at",
-                ROW_MAPPER, Timestamp.valueOf(before));
+                this::mapBooking, Timestamp.valueOf(before));
     }
 }

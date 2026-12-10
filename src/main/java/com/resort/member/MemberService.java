@@ -124,7 +124,7 @@ public class MemberService {
             memberRepository.updateLoginState(member.getGuestId(), 0);
         }
         member.clearLoginFailures();
-        return new LoginResult(member.getGuestId(), member.isActiveOn(today()), resetOffered);
+        return new LoginResult(member.getGuestId(), member.isActiveOn(today()), resetOffered, member.getExpiryDate());
     }
 
     /** 第 5 次起把「可以重置」写进消息，满足「消息说明问题、后果和恢复动作」。 */
@@ -170,14 +170,19 @@ public class MemberService {
     // ------------------------------------------------------------------ C-04 购买 / C-05 续费
 
     /**
-     * C-04：按档位开通会员。
-     * 起算日取 max(今天, 原到期日)：对未开通/已过期的会员就是「从支付确认日」，
-     * 对仍在有效期内的会员则顺延，不会因为重复点「购买」而丢掉剩余天数（FR-14 的同一原则）。
+     * C-04：按档位**开通**会员，仅对「非有效会员」生效。
+     * 已是有效会员（`isActiveOn(今天)`）应走 C-05 续费，这里返回 {@code ALREADY_MEMBER}，
+     * 不产生任何支付记录（契约 §4.1 C-04 行）。
+     * 起算日取 max(今天, 原到期日)：对未开通/已过期的会员就是从支付确认日起算。
      */
     @Transactional
     public Member buyMembership(int memberId, MemberDtos.MembershipRequest request) {
         MembershipPlan plan = MembershipPlan.from(request.plan());
-        Member member = chargeMembershipFee(memberId, plan, request);
+        Member member = loadMember(memberId);
+        if (member.isActiveOn(today())) {
+            throw new ApiException(ErrorCode.ALREADY_MEMBER);
+        }
+        chargeMembershipFee(member, plan, request);
         LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.activate(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
@@ -186,11 +191,19 @@ public class MemberService {
         return member;
     }
 
-    /** C-05：按档位续费，从 max(到期日, 今天) 往后延，剩余天数不丢（FR-14 / FR-15）。 */
+    /**
+     * C-05：按档位**续费**，仅对「已是会员」生效（买过至少一次，即 `expiry_date` 非空）。
+     * 从未开通的会员（`expiry_date = null`）应走 C-04 购买，这里返回 {@code NOT_MEMBER}。
+     * 续费从 max(到期日, 今天) 往后延，剩余天数不丢（FR-14 / FR-15）。
+     */
     @Transactional
     public Member renew(int memberId, MemberDtos.MembershipRequest request) {
         MembershipPlan plan = MembershipPlan.from(request.plan());
-        Member member = chargeMembershipFee(memberId, plan, request);
+        Member member = loadMember(memberId);
+        if (member.getExpiryDate() == null) {
+            throw new ApiException(ErrorCode.NOT_MEMBER);
+        }
+        chargeMembershipFee(member, plan, request);
         LocalDate expiry = member.renewFrom(today(), plan.days());
         memberRepository.renew(memberId, expiry);
         member.setMembershipStatus(Member.STATUS_ACTIVE);
@@ -199,35 +212,46 @@ public class MemberService {
         return member;
     }
 
+    /** 加载会员行；不存在统一按 MEMBER_NOT_FOUND（C-04 / C-05 的共同前置）。 */
+    private Member loadMember(int memberId) {
+        return memberRepository.findById(memberId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MEMBER_NOT_FOUND));
+    }
+
     /**
      * 购买与续费共用的支付链（开发指南 §3.4）：
-     * PaymentCheck → insertPending → gateway pay → 主动 query → markProcessed。
+     * PaymentCheck → insertPending → gateway pay → 主动 query → 确认已付才 markProcessed。
      *
      * 顺序说明：先做 PaymentCheck 再插 pending 行，与 BookingService.confirmPayment 保持一致，
-     * 这样金额/方式错误时数据库里不会留下孤儿 pending 记录。
+     * 这样金额/方式错误时数据库里不会留下孤儿 pending 记录。paymentID 只是 Payment 的身份，
+     * 校验不使用它；落库后主键由数据库 AUTO_INCREMENT 分配。
      */
-    private Member chargeMembershipFee(int memberId, MembershipPlan plan, MemberDtos.MembershipRequest request) {
-        Member member = memberRepository.findById(memberId)
-                .orElseThrow(() -> new ApiException(ErrorCode.MEMBER_NOT_FOUND));
-
+    private void chargeMembershipFee(Member member, MembershipPlan plan, MemberDtos.MembershipRequest request) {
+        int memberId = member.getGuestId();
         int amount = (int) Math.round(request.amount());
-        int paymentId = paymentRepository.nextPaymentId();
 
         // 会员费按档位有两条虚拟 bookingID（年卡 0 / 月卡 -1，见 AmountDue）；
         // 金额不符 / 方式不是 Alipay 都在这里抛出
-        PaymentCheck.verify(paymentId, feeBookingId(plan), request.amount(), request.method());
+        PaymentCheck.verify(0, feeBookingId(plan), request.amount(), request.method());
 
-        paymentRepository.insertPendingMemberPayment(paymentId, memberId, amount, request.method());
+        int paymentId = paymentRepository.insertPendingMemberPayment(memberId, amount, request.method());
         paymentGateway.pay(Map.of(
                 "paymentId", paymentId,
                 "memberId", memberId,
                 "amount", request.amount(),
                 "method", request.method()));
-        paymentGateway.query(paymentId);   // 主动查询为准（dev 没有回调）
+        Object queried = paymentGateway.query(paymentId);   // 主动查询为准（dev 没有回调）
+        if (!gatewayConfirmedPaid(queried)) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "支付尚未完成，会员未开通，请稍后重试");
+        }
         paymentRepository.markProcessed(paymentId);
 
         log.info("membership payment processed: guestId={} paymentId={} amount={}", memberId, paymentId, amount);
-        return member;
+    }
+
+    /** 网关主动查询的返回里 processed=true 表示已付；Stub 与支付宝 adapter 返回同形状的 Map。 */
+    private static boolean gatewayConfirmedPaid(Object queryResult) {
+        return queryResult instanceof Map<?, ?> result && Boolean.TRUE.equals(result.get("processed"));
     }
 
     // ------------------------------------------------------------------ 辅助

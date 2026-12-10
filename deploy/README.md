@@ -78,3 +78,34 @@ https://<DOMAIN>/api/payments/alipay/notify
 - `https://<DOMAIN>/api/rooms/search?...` 返回三字段 envelope。
 - 支付宝沙箱「交易成功」能打到 C-21 并返回纯文本 `success`。
 - 日志不含密钥原文。
+
+### 对外订单号加密与旧库切换（更新 16）
+
+云端必须通过服务环境提供 `BOOKING_NUMBER_ENCRYPTION_KEY` 和
+`BOOKING_NUMBER_LOOKUP_KEY`。每个值是独立生成的 32 随机字节的 Base64 编码。
+同一个库的所有实例必须使用同一对密钥，并在应用重启和还原备份时保持一致。
+当前订单号密文版本是 `v1`。本地内存库未配置密钥时使用进程内随机密钥。
+
+已有数据库的切换顺序：
+
+1. 停止处理该库的应用实例并备份。若第 15 条的加密列尚未部署，执行一次
+   `sql/add-personal-data-encryption.sql`。执行当前 `sql/schema.sql` 补齐序号和导入队列表。
+   已有库只执行建表脚本，`init-db.sh` 会重新加载 seed。
+2. 在维护窗口内，用目标密钥和 `BOOKING_NUMBER_MIGRATE_LEGACY=true` 启动单个新版本实例。
+   迁移按旧编号日期和最大后缀初始化计数器，回填后逐条验证密文与 HMAC，
+   提交成功后删除旧 `booking.booking_number` 列。迁移实例需要该表的 ALTER 权限。
+3. 若日志报告非标准编号，按内部订单 ID 核对。确认这些号码应原样保留且不参与日期计数后，
+   用 `BOOKING_NUMBER_ALLOW_NONSTANDARD=true` 重新运行同一次迁移。
+4. 核对原编号查单、付款流水和当日新编号后，移除迁移开关，再恢复服务。旧版应用回退需要恢复匹配版本的备份。
+
+新建库直接执行当前 schema。SQL 样例通过导入队列提供编号，启动时转为密文并清空队列。
+本次切换覆盖对外订单号。其他个人字段继续按更新 15 的范围推进。
+
+常用入住人需要 `account_guest_profile` 表。已有部署库可执行当前 `sql/schema.sql` 补表。
+资料使用同一部署密钥配置加密，密文绑定账号和资料 ID。
+
+多房型订单需要 `booking_room_type`。已有数据库可执行当前 `sql/schema.sql` 补表，历史单房型订单按原字段读取。
+
+每日房型价需要 `room_type_daily_rate`。已有库先执行 `sql/schema.sql`，
+再执行 `sql/backfill-room-type-rates.sql`。回填以最低房间 ID 的旧可售价格为准，只填缺失的日期和房型。
+已有订单金额无需迁移。
