@@ -111,8 +111,20 @@ class AlipaySandboxExternalTest {
         throw last;
     }
 
+    /**
+     * 沙箱侧"暂时不可用"的几种表现，出现任何一种都说明是外部环境问题、不是我们的代码问题：
+     * <ul>
+     *   <li>{@code code=20000} + Service Currently Unavailable —— 限流；</li>
+     *   <li>{@code HTTP 502/503/504} —— 网关自身超时（2026-12-14 实测 precreate 返回过 504）；</li>
+     *   <li>{@code 超时 / timed out} —— 读超时。</li>
+     * </ul>
+     */
     private static boolean isUnavailable(String message) {
-        return message.contains("20000") || message.contains("Service Currently Unavailable");
+        return message.contains("20000")
+                || message.contains("Service Currently Unavailable")
+                || message.contains("HTTP 5")
+                || message.contains("超时")
+                || message.contains("timed out");
     }
 
     /**
