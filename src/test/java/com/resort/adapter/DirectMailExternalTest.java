@@ -30,9 +30,22 @@ class DirectMailExternalTest {
                 System.getenv("DIRECTMAIL_ACCESS_KEY_ID"), System.getenv("DIRECTMAIL_ACCESS_SECRET"),
                 System.getenv("DIRECTMAIL_FROM"), "Holiday Resort", 3000, 5000, 1, 5, 5, 0,
                 Clock.system(ZoneId.of("Asia/Shanghai")));
-        MailTemplates.Mail reminder = MailTemplates.reminder("测试客人", "R-EXTERNAL-TEST", "Deluxe",
+        MailTemplates.Mail reminder = MailTemplates.reminder("Test Guest", "R-EXTERNAL-TEST", "Deluxe",
                 LocalDate.now().plusDays(1), LocalDate.now().plusDays(2), 1);
 
         assertTrue(mail.send(System.getenv("DIRECTMAIL_TEST_TO"), reminder.subject(), reminder.body()));
+    }
+
+    @Test
+    @DisplayName("DS-EXT-04 / FR-07：真实发送一封房态变更通知到团队测试邮箱")
+    void sendsRealRoomChangeNotice() {
+        DirectMailSender mail = new DirectMailSender("https://dm.aliyuncs.com/",
+                System.getenv("DIRECTMAIL_ACCESS_KEY_ID"), System.getenv("DIRECTMAIL_ACCESS_SECRET"),
+                System.getenv("DIRECTMAIL_FROM"), "Holiday Resort", 3000, 5000, 1, 5, 5, 0,
+                Clock.system(ZoneId.of("Asia/Shanghai")));
+        MailTemplates.Mail notice = MailTemplates.roomChange("Test Guest", "R-EXTERNAL-TEST", "D-201",
+                LocalDate.now().plusDays(1));
+
+        assertTrue(mail.send(System.getenv("DIRECTMAIL_TEST_TO"), notice.subject(), notice.body()));
     }
 }
