@@ -322,4 +322,24 @@ class AlipayPaymentGatewayTest {
         return "{\"alipay_trade_query_response\":{\"code\":\"10000\",\"msg\":\"Success\","
                 + "\"out_trade_no\":\"2\",\"trade_status\":\"" + tradeStatus + "\",\"total_amount\":\"100.00\"}}";
     }
+
+
+    @Test
+    @DisplayName("page 收银模式：本地组签名返回收银台 URL，不发网络请求")
+    void pageCheckoutReturnsSignedCashierUrl() {
+        AlipayPaymentGateway page = new AlipayPaymentGateway(
+                baseUrl(), APP_ID,
+                Base64.getEncoder().encodeToString(keyPair.getPrivate().getEncoded()),
+                Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded()),
+                "", "page", 1000, 1000, FIXED_CLOCK);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) page.pay(
+                Map.of("paymentId", 7, "amount", 100, "method", "Alipay"));
+
+        String url = String.valueOf(result.get("paymentUrl"));
+        assertTrue(url.contains("method=alipay.trade.page.pay"), url);
+        assertTrue(url.contains("sign="), url);
+        assertEquals(false, result.get("processed"));
+    }
 }

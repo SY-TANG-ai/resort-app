@@ -19,6 +19,8 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -136,5 +138,48 @@ class MemberControllerTest {
                         .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"WEEK\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+    }
+
+
+    @Test
+    @DisplayName("异步支付：出码时 processed=false、带 paymentUrl，且不改 session")
+    void pendingPurchaseLeavesSessionUntouched() throws Exception {
+        given(memberService.buyMembership(eq(1), any())).willReturn(
+                new MemberService.MembershipPurchase(
+                        new Member(1, "rose@example.com", "$2a$10$hash", 0, Member.STATUS_NONE, null),
+                        5, 100, false, "https://qr.alipay.com/test"));
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(SessionGuard.MEMBER_ID, 1);
+
+        mvc.perform(post("/api/members/1/membership")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"Alipay\",\"amount\":100,\"plan\":\"YEAR\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.processed").value(false))
+                .andExpect(jsonPath("$.data.paymentUrl").value("https://qr.alipay.com/test"))
+                .andExpect(jsonPath("$.data.active").value(false));
+
+        assertNull(session.getAttribute(SessionGuard.MEMBER_STATUS),
+                "未付款不得把会员状态写进 session");
+    }
+
+    @Test
+    @DisplayName("异步支付：confirm 端点返回 processed=true 并刷新 session")
+    void confirmEndpointActivatesAndRefreshesSession() throws Exception {
+        LocalDate expiry = LocalDate.of(2027, 12, 13);
+        given(memberService.confirmMembership(1)).willReturn(
+                new MemberService.MembershipPurchase(
+                        new Member(1, "rose@example.com", "$2a$10$hash", 0, Member.STATUS_ACTIVE, expiry),
+                        5, 100, true, null));
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(SessionGuard.MEMBER_ID, 1);
+
+        mvc.perform(post("/api/members/1/membership/confirm").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.processed").value(true))
+                .andExpect(jsonPath("$.data.active").value(true));
+
+        assertEquals("2027-12-13", session.getAttribute(SessionGuard.MEMBER_EXPIRY));
     }
 }
