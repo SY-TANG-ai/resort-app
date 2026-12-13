@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Optional;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -400,8 +401,17 @@ public class BookingService {
         // 真正的自增主键在插入后由数据库分配。
         PaymentCheck.verify(0, booking.getBookingId(), request.amount(), request.method());
 
-        int paymentId = paymentRepository.findByBookingIdAndProcessed(booking.getBookingId(), false)
-                .map(PaymentRecord::paymentId)
+        // 已有未支付记录时先查一次：用户付款后再次调用本端点，就是「确认到账」的时机。
+        // 不先查而直接再出码，会让订单永远停在未支付（沙箱/生产没有公网回调时尤其明显）。
+        Optional<Integer> pendingPaymentId = paymentRepository
+                .findByBookingIdAndProcessed(booking.getBookingId(), false)
+                .map(PaymentRecord::paymentId);
+        if (pendingPaymentId.isPresent() && gatewayConfirmsPaid(pendingPaymentId.get())) {
+            paymentRepository.markProcessed(pendingPaymentId.get());
+            return row("paymentId", pendingPaymentId.get(), "processed", true, "amount", amount);
+        }
+
+        int paymentId = pendingPaymentId
                 .orElseGet(() -> paymentRepository.insertPendingBookingPayment(booking.getBookingId(), amount, request.method()));
         Object initiation = paymentGateway.pay(Map.of("paymentId", paymentId, "bookingNo", booking.getBookingNumber(),
                 "amount", request.amount(), "method", request.method()));
@@ -422,6 +432,15 @@ public class BookingService {
         boolean paid = gatewayConfirmedPaid(paymentGateway.query(paymentId));
         if (paid) paymentRepository.markProcessed(paymentId);
         return row("paymentId", paymentId, "processed", paid, "amount", amount);
+    }
+
+    /** 网关查询确认已付；查不到/超时一律当未付，不让查询异常把支付请求打成 500。 */
+    private boolean gatewayConfirmsPaid(int paymentId) {
+        try {
+            return gatewayConfirmedPaid(paymentGateway.query(paymentId));
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ C-15 查询
