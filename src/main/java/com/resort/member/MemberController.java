@@ -43,9 +43,7 @@ public class MemberController {
                                              @Valid @RequestBody MemberDtos.MembershipRequest body,
                                              HttpSession session) {
         SessionGuard.requireMember(session, id);
-        Member member = memberService.buyMembership(id, body);
-        refreshMembershipSession(session, member);
-        return ApiResponse.ok(membershipRow(member, body.amount()));
+        return purchase(memberService.buyMembership(id, body), session);
     }
 
     /** C-05 · POST /api/members/{id}/renew — 只能给自己续费 */
@@ -54,12 +52,42 @@ public class MemberController {
                                      @Valid @RequestBody MemberDtos.MembershipRequest body,
                                      HttpSession session) {
         SessionGuard.requireMember(session, id);
-        Member member = memberService.renew(id, body);
-        refreshMembershipSession(session, member);
-        return ApiResponse.ok(membershipRow(member, body.amount()));
+        return purchase(memberService.renew(id, body), session);
+    }
+
+    /** C-04 / C-05 的异步确认：付款完成后由前端调用，网关确认已付才开通会员。 */
+    @PostMapping("/api/members/{id}/membership/confirm")
+    public ApiResponse<Object> confirmMembership(@PathVariable("id") int id,
+                                                 HttpSession session) {
+        SessionGuard.requireMember(session, id);
+        return purchase(memberService.confirmMembership(id), session);
     }
 
     // ---------- 辅助 ----------
+
+    /**
+     * 购买 / 续费 / 确认三个入口共用的响应组装。
+     *
+     * processed=false 时**不刷新 session**：会员此刻还没开通，写进 session 会让页面
+     * 提前显示会员价（DS-RUN-06 要求的是「开通后不用重新登录」）。
+     */
+    private ApiResponse<Object> purchase(MemberService.MembershipPurchase result, HttpSession session) {
+        if (result.processed()) {
+            refreshMembershipSession(session, result.member());
+        }
+        Member member = result.member();
+        Map<String, Object> data = row(
+                "memberId", member.getGuestId(),
+                "expiryDate", member.getExpiryDate() == null ? null : member.getExpiryDate().toString(),
+                "active", result.processed() && member.isActiveOn(LocalDate.now(clock)),
+                "amount", result.amount());
+        data.put("processed", result.processed());
+        data.put("paymentId", result.paymentId());
+        if (result.paymentUrl() != null) {
+            data.put("paymentUrl", result.paymentUrl());
+        }
+        return ApiResponse.ok(data);
+    }
 
     /** DS-RUN-06：购买/续费成功后刷新同一个 session，不用重新登录就能看到会员价。 */
     private void refreshMembershipSession(HttpSession session, Member member) {

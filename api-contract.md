@@ -265,8 +265,15 @@ C-14 仅能支付本人未付款且付款窗口未过期的 RESERVED 订单，�
 > 已是有效会员再调本端点返回 `ALREADY_MEMBER`，不产生任何支付记录。
 
 ```json
-{ "ok": true, "data": { "memberId": 1, "expiryDate": "2027-11-18", "active": true, "amount": 100 }, "error": null }
+{ "ok": true, "data": { "memberId": 1, "expiryDate": "2027-11-18", "active": true, "amount": 100, "processed": true, "paymentId": 12 }, "error": null }
 ```
+
+> **异步支付（2026-12-13 起）**：真实支付宝下 `pay()` 只创建交易并返回二维码，
+> 付款由用户在收银台完成。此时返回 `processed: false`、`active: false`、`expiryDate` 保持原值，
+> 并带 `paymentUrl`；**会员尚未开通**，也不写 session。
+> 前端打开 `paymentUrl`，随后轮询 `POST /api/members/{id}/membership/confirm`
+>（账号端为 `POST /api/account/membership/confirm`），
+> 网关确认已付才返回 `processed: true` 并开通会员。Stub/dev 下仍是一次调用即 `processed: true`。
 
 #### C-05 · POST /api/members/{id}/renew
 
@@ -275,8 +282,11 @@ C-14 仅能支付本人未付款且付款窗口未过期的 RESERVED 订单，�
 > 到期日从 `max(今天, 原到期日)` 往后延，剩余天数不丢。
 
 ```json
-{ "ok": true, "data": { "memberId": 1, "expiryDate": "2027-12-18", "active": true, "amount": 100 }, "error": null }
+{ "ok": true, "data": { "memberId": 1, "expiryDate": "2027-12-18", "active": true, "amount": 100, "processed": true, "paymentId": 13 }, "error": null }
 ```
+
+> 异步支付语义与 C-04 相同：`processed: false` 时**不延长会员**，`expiryDate` 保持原值，带 `paymentUrl`；
+> 由 `confirm` 入口在网关确认已付后完成续费。续费确认同样走 `POST /api/members/{id}/membership/confirm`。
 
 #### C-07 · GET /api/rooms/search
 
@@ -564,6 +574,7 @@ seed 里的 id 别随便改：测试和示例 URL 都用到了它们。要改就
 | 2.4.0 | 2026-11-30 | ① **支付方案 B**：`is_processed` 有 `confirmPayment` 与 C-21 回调两个合法写入点，二者都以「网关确认已付」为准，废止「回调只查不写」（§1.5 第 3 条 / §6.2 / C-21 同步）；② 代理主键统一 `AUTO_INCREMENT`，插入后经 `getGeneratedKeys` 取回，不再 `MAX(id)+1`；③ C-04 / C-05 语义**有意区分**：C-04 仅对非有效会员生效（否则 `ALREADY_MEMBER`），C-05 仅对已是会员生效（否则 `NOT_MEMBER`），§1.6 新增 `ALREADY_MEMBER` / `NOT_MEMBER` |
 | 2.5.0 | 2026-11-30 | ① C-12 列表补齐 FR-17 全量字段（`identityNumber` / `checkIn` / `checkOut` / `roomType` / `roomCount` / `source` / `specialRequests`），端点表与示例同步；② C-20 延住收紧为仅管理员（未登录/非管理员 `NOT_STAFF`，DS-UI-02 延住属 Staff 流程），端点表与提示同步，顾客端延住入口移除；③ C-16 退款改走网关真实退款方法 `PaymentGateway.refund(paymentId, amount)`（`alipay.trade.refund`），不再复用 `pay(action=refund)` |
 | 2.6.0 | 2026-11-30 | ① 收录 **C-22** `GET /api/admin/rooms?from=&to=`（管理页房态表，每间房每天一格，仅管理员）与 **C-23** `POST /api/staff/logout`（只清 session 的 `role`）；② C-07 增 `appliedPrice` / `nights`，`price` / `memberPrice` 口径明确为「一间房住满整段日期的总价」；③ C-08 增 `notified` / `notifyFailed`，`date` / `status` / `price` 缺失 → 400；④ C-17 增 `failed` / `skipped`；⑤ C-18 增 `direction`（收记录恒为 `INBOUND`）/ `recordId`，`recordType` 仅接受 `BOOKING` / `ROOM_CHANGE`；⑥ 端点总表与 S1 样例由 20 → 22 条，`NOT_STAFF` 归属补 C-20 / C-22；⑦ `StubFixtures` C-04 / C-05 的 `amount` 由 99 改 100 |
+| 2.7.0 | 2026-12-13 | ① **C-04 / C-05 支持异步支付**：真实支付宝下 `pay()` 只创建交易并返回二维码，响应改为 `processed: false` + `paymentUrl`，此时**不开通/不续费、不写 session**，`expiryDate` 保持原值；新增确认入口 `POST /api/members/{id}/membership/confirm`（账号端 `POST /api/account/membership/confirm`），网关确认已付后才置 `processed: true` 并生效。废止「支付未完成即抛 `INTERNAL_ERROR`」的行为（沙箱下会让会员购买 100% 失败）；② 未支付的会员费记录**复用**（`payment` 表按 `member_id` 取最近一条 `is_processed = 0`），用户重复点支付不再新增行；③ 契约 §4.1 补手机号与证件号格式约束（`^1[3-9]\\d{9}$` / `^[A-Za-z0-9][A-Za-z0-9-]{3,39}$`），C-09 / C-33 / C-34 在 HTTP 边界返回 400 `VALIDATION_ERROR`；④ **注册语义收紧**：同一邮箱用不同密码重复注册返回 `DUPLICATE_EMAIL`（原实现会覆盖未核验账号的密码，可导致账号接管），`requestReset` 对未核验账号同样发码，重置成功后置 `verified = TRUE` |
 
 #### C-33 / C-34 · 常用入住人
 

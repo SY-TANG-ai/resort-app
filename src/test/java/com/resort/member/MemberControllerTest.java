@@ -62,7 +62,7 @@ class MemberControllerTest {
     void buyMembershipRefreshesSession() throws Exception {
         LocalDate expiry = LocalDate.of(2027, 11, 29);
         given(memberService.buyMembership(eq(1), any())).willReturn(
-                new Member(1, "rose@example.com", "$2a$10$hash", 0, Member.STATUS_ACTIVE, expiry));
+                new MemberService.MembershipPurchase(new Member(1, "rose@example.com", "$2a$10$hash", 0, Member.STATUS_ACTIVE, expiry), 5, 100, true, null));
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(SessionGuard.MEMBER_ID, 1);
 
@@ -84,7 +84,7 @@ class MemberControllerTest {
     @DisplayName("FR-10：路径里的 memberId 确实传进 Service（防止丢参）")
     void buyMembershipPassesPathIdToService() throws Exception {
         given(memberService.buyMembership(eq(7), any())).willReturn(
-                new Member(7, "seven@example.com", "$2a$10$hash", 0, Member.STATUS_ACTIVE, LocalDate.of(2027, 1, 1)));
+                new MemberService.MembershipPurchase(new Member(7, "seven@example.com", "$2a$10$hash", 0, Member.STATUS_ACTIVE, LocalDate.of(2027, 1, 1)), 6, 100, true, null));
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(SessionGuard.MEMBER_ID, 7);
 

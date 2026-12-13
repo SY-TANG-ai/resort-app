@@ -28,6 +28,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -215,7 +216,7 @@ class MemberServiceTest {
         when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(5);
         when(paymentGateway.query(5)).thenReturn(Map.of("processed", true));
 
-        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
+        Member member = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")).member();
 
         verify(paymentRepository).insertPendingMemberPayment(MEMBER_ID, 100, "Alipay");
         verify(paymentGateway).pay(any());
@@ -276,7 +277,7 @@ class MemberServiceTest {
         when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(6);
         when(paymentGateway.query(6)).thenReturn(Map.of("processed", true));
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")).member();
 
         verify(memberRepository).renew(MEMBER_ID, futureExpiry.plusDays(MembershipPlan.YEAR.days()));
         assertEquals(futureExpiry.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
@@ -290,7 +291,7 @@ class MemberServiceTest {
         when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(6);
         when(paymentGateway.query(6)).thenReturn(Map.of("processed", true));
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR")).member();
 
         verify(memberRepository).renew(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
         assertEquals(TODAY.plusDays(MembershipPlan.YEAR.days()), renewed.getExpiryDate());
@@ -305,7 +306,7 @@ class MemberServiceTest {
         when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 10, "Alipay")).thenReturn(7);
         when(paymentGateway.query(7)).thenReturn(Map.of("processed", true));
 
-        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
+        Member bought = service.buyMembership(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH")).member();
 
         verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.MONTH.days()));
         assertEquals(TODAY.plusDays(30), bought.getExpiryDate());
@@ -319,7 +320,7 @@ class MemberServiceTest {
         when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 10, "Alipay")).thenReturn(8);
         when(paymentGateway.query(8)).thenReturn(Map.of("processed", true));
 
-        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH"));
+        Member renewed = service.renew(MEMBER_ID, new MemberDtos.MembershipRequest("Alipay", 10.0, "MONTH")).member();
 
         assertEquals(future.plusDays(30), renewed.getExpiryDate());
     }
@@ -365,5 +366,48 @@ class MemberServiceTest {
 
     private Member member(String status, LocalDate expiry) {
         return new Member(MEMBER_ID, EMAIL, encoder.encode(RAW_PASSWORD), 0, status, expiry);
+    }
+
+    // ------------------------------------------------------------------ 异步支付（真实支付宝）
+
+    @Test
+    @DisplayName("沙箱：网关只返回二维码时不开通会员，返回待付款链接与 paymentId")
+    void buyMembershipStaysPendingWhenGatewayReturnsQrCode() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
+        when(paymentRepository.findPendingMemberPayment(MEMBER_ID)).thenReturn(Optional.empty());
+        when(paymentRepository.insertPendingMemberPayment(MEMBER_ID, 100, "Alipay")).thenReturn(9);
+        when(paymentGateway.pay(any())).thenReturn(Map.of("qrCode", "https://qr.alipay.com/sandbox-test"));
+
+        MemberService.MembershipPurchase purchase = service.buyMembership(MEMBER_ID,
+                new MemberDtos.MembershipRequest("Alipay", 100.0, "YEAR"));
+
+        assertFalse(purchase.processed(), "出码不等于已付款");
+        assertEquals("https://qr.alipay.com/sandbox-test", purchase.paymentUrl());
+        assertEquals(9, purchase.paymentId());
+        assertNull(purchase.member().getExpiryDate(), "未付款不得开通会员");
+        verify(paymentRepository, never()).markProcessed(anyInt());
+        verify(memberRepository, never()).activate(anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("沙箱：confirm 只有网关确认已付才开通会员；未付时原样返回")
+    void confirmMembershipActivatesOnlyAfterGatewayConfirmsPaid() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
+        var pending = new PaymentRepository.PaymentRecord(11, null, MEMBER_ID, 100, "Alipay", false);
+        when(paymentRepository.findPendingMemberPayment(MEMBER_ID)).thenReturn(Optional.of(pending));
+        when(paymentGateway.query(11)).thenReturn(Map.of("processed", false));
+
+        MemberService.MembershipPurchase unpaid = service.confirmMembership(MEMBER_ID);
+        assertFalse(unpaid.processed());
+        verify(paymentRepository, never()).markProcessed(11);
+        verify(memberRepository, never()).activate(anyInt(), any());
+
+        when(paymentGateway.query(11)).thenReturn(Map.of("processed", true));
+        MemberService.MembershipPurchase paid = service.confirmMembership(MEMBER_ID);
+
+        assertTrue(paid.processed());
+        verify(paymentRepository).markProcessed(11);
+        verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
+        assertEquals(TODAY.plusDays(365), paid.member().getExpiryDate());
     }
 }
