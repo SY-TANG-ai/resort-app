@@ -72,15 +72,45 @@ code=20000 sub_msg=系统异常 msg=Service Currently Unavailable
 现有实现是「调 pay() → 调 query() → 无条件 markProcessed()」，在沙箱下会**把未付款订单标成已付**，
 因为 precreate 之后 query 一定查不到单（更谈不上已付）。
 
-建议改为浏览器跳转收银台：
+已于同日按「先建单、确认后入账」改造完成（提交 `527e7c1`）：
+`MemberService` 出码时返回 `processed=false` + `paymentUrl` 且不激活会员，
+由新增的 `confirm` 入口在网关确认已付后才开通。
 
 ```
-下单 → 生成 page.pay 跳转链接 → 用户用沙箱买家账号付款
-     → 前端轮询 query（或 C-21 回调触发 query）→ 只有 TRADE_SUCCESS 才 markProcessed
+发起购买 → precreate 出码（processed=false, paymentUrl）
+        → 用户扫码付款
+        → POST /api/account/membership/confirm（或 /api/members/{id}/membership/confirm）
+        → 网关 query 返回已付 → markProcessed → 开通会员
 ```
 
 沙箱买家账号由开放平台控制台「沙箱账号」页提供，仅用于人工付款，
 **不写入仓库、不写进本文档**；需要时从控制台现取。
+
+## 5.1 全链路（真实沙箱）验证状态：BLOCKED
+
+尝试在本机用 `cloud` profile + 真实沙箱跑完整购买链路，连续三次均被沙箱侧拒绝：
+
+```
+code=20000 sub_msg=系统异常 msg=Service Currently Unavailable
+java.net.http.HttpTimeoutException: request timed out（把读超时调到 20s 后仍然超时）
+```
+
+同一时段 `query` / `refund` 对不存在交易的调用仍能返回 40004，说明密钥与签名没问题，
+是**沙箱对 precreate 的限流/不可用**。按测试指南「外部环境不可用记 BLOCKED，不得伪造 PASS」，
+本次全链路记为 **BLOCKED**，待沙箱恢复后重跑。
+
+已由本地测试替代覆盖（不依赖外部网络）：
+
+- `MemberServiceTest`：出码分支返回 `processed=false`、不调用 `activate` / `markProcessed`
+- `MembershipPaymentSystemTest`：MockMvc 全链路，出码 → 未开通（`active=false`）→ 已付 → `confirm` 后开通且同一 session 生效
+
+### 本机跑通沙箱所需的额外配置（踩过的坑）
+
+`cloud` profile 不能直接本机启动，还差三样：
+
+1. **个人数据密钥**：`BOOKING_NUMBER_ENCRYPTION_KEY` / `BOOKING_NUMBER_LOOKUP_KEY`（base64 的 32 字节，缺一个就启动失败）
+2. **数据库**：cloud 默认要 MySQL；本机可用环境变量把它换成 H2（`SPRING_DATASOURCE_URL` / `_DRIVER_CLASS_NAME` / `SPRING_SQL_INIT_*`）
+3. **网关超时**：默认 connect 3s / read 5s 偏短，沙箱慢时直接超时，建议 `RESORT_PAYMENT_READ_TIMEOUT_MS=20000`
 
 ## 6. 复现注意
 
