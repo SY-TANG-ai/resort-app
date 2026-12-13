@@ -43,5 +43,5 @@ paidAt        2026-12-14T01:38:55
 
 | 文件 | 内容 |
 |---|---|
-| `ui/C2-订单列表-已付款.png` | My Bookings 列表，订单 R20261214001，Suite ×1，¥1960 |
-| `ui/C2-订单详情-已支付.png` | Booking Details 弹窗，**Payment status: Paid** |
+| `TC-FR-03_2026-12-14_08-booking-paid-list.png` | My Bookings 列表，订单 R20261214001，Suite ×1，¥1960 |
+| `TC-FR-03_2026-12-14_09-booking-paid-detail.png` | Booking Details 弹窗，**Payment status: Paid** |
