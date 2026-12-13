@@ -24,7 +24,7 @@ window.ResortMember = (function () {
     };
     var fields = {
         email: '<label>Email <input name="email" type="email" autocomplete="username" maxlength="120" required></label>',
-        code: '<label>Email code <input name="code" autocomplete="one-time-code" maxlength="80" required></label>'
+        code: '<label>Email code <input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" title="请输入邮件里的 6 位数字验证码" required></label>'
     };
 
     function renderGuest(host, onLogin, mode, email, notice) {

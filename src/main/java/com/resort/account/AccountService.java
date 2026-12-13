@@ -19,9 +19,10 @@ import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -36,6 +37,16 @@ public class AccountService {
     private final Clock clock;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
+
+    /** 同一个验证码最多输错几次。6 位数字只有 100 万种，不限次数就能被脚本暴力试出来。 */
+    static final int MAX_CODE_FAILURES = 5;
+
+    /**
+     * 每个「账号 + 用途」当前验证码已经输错的次数。放在内存里而不是数据库：
+     * verify / reset 失败时整个事务会回滚，写进数据库的计数也会被一起撤销。
+     * 应用重启会清零，但验证码本身 30 分钟就过期，影响很小。
+     */
+    private final Map<String, Integer> codeFailures = new ConcurrentHashMap<>();
 
     public AccountService(JdbcTemplate jdbc, MemberRepository members, GuestRepository guests, MailSender mail, Clock clock) {
         this.jdbc = jdbc;
@@ -139,25 +150,38 @@ public class AccountService {
     }
 
     private void sendCode(Account account, String purpose) {
-        byte[] bytes = new byte[24];
-        random.nextBytes(bytes);
-        String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        // 6 位数字验证码（000000–999999），方便用户输入；配合 MAX_CODE_FAILURES 防止暴力猜测
+        String code = String.format("%06d", random.nextInt(1_000_000));
+        codeFailures.remove(failureKey(account.id(), purpose));
         jdbc.update("DELETE FROM account_token WHERE account_id = ? AND purpose = ?", account.id(), purpose);
         jdbc.update("INSERT INTO account_token VALUES (?, ?, ?, ?)", account.id(), purpose,
                 digest(code), Timestamp.from(Instant.now(clock).plusSeconds(1800)));
         boolean sent = mail.send(account.email(), purpose.equals("VERIFY") ? "Verify your Holiday Resort account"
-                : "Reset your Holiday Resort password", "Enter this code on Holiday Resort: " + code + "\nIt expires in 30 minutes.");
+                : "Reset your Holiday Resort password", "Your Holiday Resort verification code: " + code + "\nIt expires in 30 minutes. If you did not request it, you can ignore this email.");
         if (!sent) throw new ApiException(ErrorCode.INTERNAL_ERROR);
     }
 
     private Account requireToken(String address, String code, String purpose) {
         Account account = find("email", email(address), true)
                 .orElseThrow(() -> new ApiException(ErrorCode.INVALID_ACCOUNT_CODE));
+        String key = failureKey(account.id(), purpose);
+        if (codeFailures.getOrDefault(key, 0) >= MAX_CODE_FAILURES) {
+            // 输错次数用完：即使这次输对了也不接受，必须重新获取验证码
+            throw new ApiException(ErrorCode.INVALID_ACCOUNT_CODE, "验证码错误次数过多，已失效。请重新获取验证码。");
+        }
         int deleted = jdbc.update("DELETE FROM account_token WHERE account_id = ? AND purpose = ? "
                         + "AND token_hash = ? AND expires_at > ?", account.id(), purpose, digest(code.strip()),
                 Timestamp.from(Instant.now(clock)));
-        if (deleted != 1) throw new ApiException(ErrorCode.INVALID_ACCOUNT_CODE);
+        if (deleted != 1) {
+            codeFailures.merge(key, 1, Integer::sum);
+            throw new ApiException(ErrorCode.INVALID_ACCOUNT_CODE);
+        }
+        codeFailures.remove(key);
         return account;
+    }
+
+    private static String failureKey(int accountId, String purpose) {
+        return accountId + "|" + purpose;
     }
 
     private static String digest(String code) {
