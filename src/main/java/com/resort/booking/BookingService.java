@@ -526,15 +526,9 @@ public class BookingService {
     }
 
     /** out_trade_no 里放的是本站 payment_id（契约 §4.1 C-21）；解析不出就当验签后仍不可用。 */
+    /** 回调里的 out_trade_no → paymentId；格式见 {@link com.resort.shared.OutTradeNo}。 */
     private static Integer parsePaymentId(String outTradeNo) {
-        if (outTradeNo == null || outTradeNo.isBlank()) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(outTradeNo.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return com.resort.shared.OutTradeNo.parse(outTradeNo);
     }
 
     /** 网关主动查询的返回里 processed=true 表示已付；Stub 与支付宝 adapter 返回同形状的 Map。 */

@@ -228,7 +228,7 @@ class AlipayPaymentGatewayTest {
     @DisplayName("cloud 缺配置时快速失败，并提示要设哪几个环境变量")
     void missingConfigurationFailsFast() {
         AlipayPaymentGateway gateway = new AlipayPaymentGateway(
-                baseUrl(), "", "", "", "", "qr", 1000, 1000, FIXED_CLOCK);
+                baseUrl(), "", "", "", "", "qr", "", 1000, 1000, FIXED_CLOCK);
 
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> gateway.pay(Map.of("paymentId", 2, "amount", 100, "method", "Alipay")));
@@ -254,6 +254,7 @@ class AlipayPaymentGatewayTest {
                 Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded()),
                 "",
                 "qr",
+                "",
                 1000,
                 readTimeoutMs,
                 FIXED_CLOCK);
@@ -331,7 +332,7 @@ class AlipayPaymentGatewayTest {
                 baseUrl(), APP_ID,
                 Base64.getEncoder().encodeToString(keyPair.getPrivate().getEncoded()),
                 Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded()),
-                "", "page", 1000, 1000, FIXED_CLOCK);
+                "", "page", "", 1000, 1000, FIXED_CLOCK);
 
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) page.pay(

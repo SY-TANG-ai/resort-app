@@ -2,6 +2,7 @@ package com.resort.adapter;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.resort.shared.OutTradeNo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,6 +63,8 @@ public class AlipayPaymentGateway implements PaymentGateway {
     private final String privateKeyText;
     private final String publicKeyText;
     private final String notifyUrl;
+    /** out_trade_no 前缀：生产留空，本地/演示用它避免与沙箱历史交易撞号。 */
+    private final String outTradePrefix;
     /** 收银方式：qr = 当面付预下单返回二维码（默认）；page = 电脑网站支付返回收银台 URL。 */
     private final String checkoutMode;
     private final int readTimeoutMs;
@@ -79,6 +82,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
             @Value("${resort.payment.public-key:}") String publicKeyText,
             @Value("${resort.payment.notify-url:}") String notifyUrl,
             @Value("${resort.payment.checkout:qr}") String checkoutMode,
+            @Value("${resort.payment.out-trade-prefix:}") String outTradePrefix,
             @Value("${resort.payment.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${resort.payment.read-timeout-ms:5000}") int readTimeoutMs,
             Clock clock) {
@@ -88,6 +92,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
         this.publicKeyText = publicKeyText;
         this.notifyUrl = notifyUrl;
         this.checkoutMode = checkoutMode == null ? "qr" : checkoutMode.trim().toLowerCase(java.util.Locale.ROOT);
+        this.outTradePrefix = outTradePrefix == null ? "" : outTradePrefix;
         this.readTimeoutMs = readTimeoutMs;
         this.clock = clock;
         this.httpClient = HttpClient.newBuilder()
@@ -124,7 +129,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
         String amountYuan = formatYuan(request.get("amount"));
 
         Map<String, Object> bizContent = new LinkedHashMap<String, Object>();
-        bizContent.put("out_trade_no", String.valueOf(paymentId));
+        bizContent.put("out_trade_no", OutTradeNo.format(outTradePrefix, paymentId));
         bizContent.put("total_amount", amountYuan);
         bizContent.put("subject", "Holiday Resort " + paymentId);
         bizContent.put("product_code", "FAST_INSTANT_TRADE_PAY");
@@ -142,7 +147,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("paymentId", paymentId);
-        result.put("outTradeNo", String.valueOf(paymentId));
+        result.put("outTradeNo", OutTradeNo.format(outTradePrefix, paymentId));
         result.put("paymentUrl", gatewayUrl + "?" + query);
         result.put("amount", amountYuan);
         result.put("processed", false);
@@ -155,7 +160,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
      */
     @Override
     public Object query(int paymentId) {
-        Map<String, String> params = baseParams(TRADE_QUERY, biz(Map.of("out_trade_no", String.valueOf(paymentId))));
+        Map<String, String> params = baseParams(TRADE_QUERY, biz(Map.of("out_trade_no", OutTradeNo.format(outTradePrefix, paymentId))));
         Map<String, Object> response = post(params, "alipay_trade_query_response");
 
         String tradeStatus = String.valueOf(response.get("trade_status"));
@@ -203,7 +208,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
         String amountYuan = formatYuan(request.get("amount"));
 
         Map<String, Object> bizContent = new LinkedHashMap<String, Object>();
-        bizContent.put("out_trade_no", String.valueOf(paymentId));
+        bizContent.put("out_trade_no", OutTradeNo.format(outTradePrefix, paymentId));
         bizContent.put("total_amount", amountYuan);
         bizContent.put("subject", "Holiday Resort 会员/订单 " + paymentId);
 
@@ -212,7 +217,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("paymentId", paymentId);
-        result.put("outTradeNo", String.valueOf(paymentId));
+        result.put("outTradeNo", OutTradeNo.format(outTradePrefix, paymentId));
         result.put("qrCode", response.get("qr_code"));
         result.put("amount", amountYuan);
         result.put("processed", false);   // 预创建完成不等于已付款
@@ -225,7 +230,7 @@ public class AlipayPaymentGateway implements PaymentGateway {
         String amountYuan = formatYuan(amount);
 
         Map<String, Object> bizContent = new LinkedHashMap<String, Object>();
-        bizContent.put("out_trade_no", String.valueOf(paymentId));
+        bizContent.put("out_trade_no", OutTradeNo.format(outTradePrefix, paymentId));
         bizContent.put("refund_amount", amountYuan);
 
         Map<String, Object> response = post(
