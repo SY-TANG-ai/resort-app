@@ -39,3 +39,9 @@ paidAt        2026-12-14T01:38:55
 
 支付后再次点击 Pay 触发的是 C-14 的确认分支（先查网关，已付则直接返回 `processed: true`），
 不是重复扣款，也不是"绕开支付宝"。
+## 5. 截图
+
+| 文件 | 内容 |
+|---|---|
+| `ui/C2-订单列表-已付款.png` | My Bookings 列表，订单 R20261214001，Suite ×1，¥1960 |
+| `ui/C2-订单详情-已支付.png` | Booking Details 弹窗，**Payment status: Paid** |
