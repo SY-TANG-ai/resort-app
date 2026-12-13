@@ -62,6 +62,7 @@ class AlipaySandboxExternalTest {
                 System.getenv("ALIPAY_PRIVATE_KEY"),
                 System.getenv("ALIPAY_PUBLIC_KEY"),
                 "",
+                "qr",
                 5_000,
                 10_000,
                 Clock.system(ZoneId.of("Asia/Shanghai")));

@@ -405,8 +405,19 @@ public class BookingService {
                 .orElseGet(() -> paymentRepository.insertPendingBookingPayment(booking.getBookingId(), amount, request.method()));
         Object initiation = paymentGateway.pay(Map.of("paymentId", paymentId, "bookingNo", booking.getBookingNumber(),
                 "amount", request.amount(), "method", request.method()));
-        if (initiation instanceof Map<?, ?> gateway && gateway.get("qrCode") instanceof String url && !url.isBlank()) {
-            return row("paymentId", paymentId, "processed", false, "amount", amount, "paymentUrl", url);
+        // page.pay 给 paymentUrl，precreate 给 qrCode：两者都是「待付款入口」，交给前端展示
+        String payUrl = null;
+        if (initiation instanceof Map<?, ?> gateway) {
+            Object candidate = gateway.get("paymentUrl");
+            if (!(candidate instanceof String)) {
+                candidate = gateway.get("qrCode");
+            }
+            if (candidate instanceof String text && !text.isBlank()) {
+                payUrl = text;
+            }
+        }
+        if (payUrl != null) {
+            return row("paymentId", paymentId, "processed", false, "amount", amount, "paymentUrl", payUrl);
         }
         boolean paid = gatewayConfirmedPaid(paymentGateway.query(paymentId));
         if (paid) paymentRepository.markProcessed(paymentId);

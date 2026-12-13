@@ -86,23 +86,30 @@ code=20000 sub_msg=系统异常 msg=Service Currently Unavailable
 沙箱买家账号由开放平台控制台「沙箱账号」页提供，仅用于人工付款，
 **不写入仓库、不写进本文档**；需要时从控制台现取。
 
-## 5.1 全链路（真实沙箱）验证状态：BLOCKED
+## 5.1 全链路（真实沙箱）验证：PASS（2026-12-13 21:33–21:40）
 
-尝试在本机用 `cloud` profile + 真实沙箱跑完整购买链路，连续三次均被沙箱侧拒绝：
+用 `cloud` profile + 真实沙箱，以 `guest@example.test` 走完整条会员购买链路：
 
-```
-code=20000 sub_msg=系统异常 msg=Service Currently Unavailable
-java.net.http.HttpTimeoutException: request timed out（把读超时调到 20s 后仍然超时）
-```
+| 步骤 | 请求 | 结果 |
+|---|---|---|
+| 1 | `POST /api/account/membership` `{Alipay, 100, YEAR}` | 200，`processed: false`，`paymentId: 21`，返回收银台链接；`active: false`（**会员未误开**） |
+| 2 | 浏览器打开链接，用沙箱买家账号付款 100.00 元 | 支付成功 |
+| 3 | `POST /api/account/membership/confirm` | 200，`processed: true`，`active: true`，`expiryDate: 2027-12-13` |
+| 4 | `GET /api/account` | `active: true`，`expiryDate: 2027-12-13`（同一 session 立即生效） |
 
-同一时段 `query` / `refund` 对不存在交易的调用仍能返回 40004，说明密钥与签名没问题，
-是**沙箱对 precreate 的限流/不可用**。按测试指南「外部环境不可用记 BLOCKED，不得伪造 PASS」，
-本次全链路记为 **BLOCKED**，待沙箱恢复后重跑。
+`expiryDate = 2026-12-13 + 365 天`，与年度档位一致。
 
-已由本地测试替代覆盖（不依赖外部网络）：
+关键点：**付款前 confirm 返回 `processed: false` 且不改任何状态**，只有网关查询到
+`TRADE_SUCCESS` 才 `markProcessed` 并开通会员 —— 「未付款不激活」这条在真实网关上成立。
 
-- `MemberServiceTest`：出码分支返回 `processed=false`、不调用 `activate` / `markProcessed`
-- `MembershipPaymentSystemTest`：MockMvc 全链路，出码 → 未开通（`active=false`）→ 已付 → `confirm` 后开通且同一 session 生效
+### 期间遇到并已解决的两个环境问题
+
+1. 沙箱对 `precreate` 的持续调用会返回 `code=20000 Service Currently Unavailable`，
+   等待约 40 分钟后恢复。属限流，不是配置或签名问题。
+2. `precreate` 返回的 `qr_code`（`qr.alipay.com/...`）会跳转到移动端页面，**桌面浏览器打不开**。
+   因此 adapter 增加 `resort.payment.checkout=page` 模式：改用 `alipay.trade.page.pay`，
+   本地组签名拼出收银台 URL，浏览器可直接登录沙箱买家账号付款。
+   两种模式返回同一个 `paymentUrl` 字段，Service 与前端无需区分。
 
 ### 本机跑通沙箱所需的额外配置（踩过的坑）
 

@@ -311,9 +311,9 @@ public class MemberService {
                 "memberId", memberId,
                 "amount", request.amount(),
                 "method", request.method()));
-        if (initiation instanceof Map<?, ?> receipt
-                && receipt.get("qrCode") instanceof String url && !url.isBlank()) {
-            return new PaymentStart(paymentId, amount, false, url);
+        String payUrl = payUrlOf(initiation);
+        if (payUrl != null) {
+            return new PaymentStart(paymentId, amount, false, payUrl);
         }
         if (gatewayConfirmedPaid(paymentGateway.query(paymentId))) {
             paymentRepository.markProcessed(paymentId);
@@ -334,6 +334,21 @@ public class MemberService {
     /** 网关主动查询的返回里 processed=true 表示已付；Stub 与支付宝 adapter 返回同形状的 Map。 */
     private static boolean gatewayConfirmedPaid(Object queryResult) {
         return queryResult instanceof Map<?, ?> result && Boolean.TRUE.equals(result.get("processed"));
+    }
+
+    /**
+     * 网关返回的付款入口：page.pay 给 {@code paymentUrl}，precreate 给 {@code qrCode}。
+     * 两种都当「待付款链接」返回给前端，由前端决定是打开收银台还是展示二维码。
+     */
+    private static String payUrlOf(Object initiation) {
+        if (initiation instanceof Map<?, ?> receipt) {
+            for (String key : new String[]{"paymentUrl", "qrCode"}) {
+                if (receipt.get(key) instanceof String url && !url.isBlank()) {
+                    return url;
+                }
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ 辅助
