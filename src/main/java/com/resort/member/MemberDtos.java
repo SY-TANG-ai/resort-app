@@ -1,5 +1,6 @@
 package com.resort.member;
 
+import com.resort.shared.FieldPatterns;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -27,8 +28,14 @@ public final class MemberDtos {
             @NotBlank @Email @Size(max = 120) String email,
             @NotBlank @Size(min = 8, max = 72, message = "密码至少 8 位") String password,
             @NotBlank @Size(max = 80) String name,
-            @NotBlank @Size(max = 40) String identityNumber,
-            @NotBlank @Size(max = 30) String phone) {
+            @NotBlank @Size(max = 40)
+            @Pattern(regexp = FieldPatterns.IDENTITY_NUMBER,
+                    message = "证件号格式不正确：只能是 4-40 位字母、数字或连字符")
+            String identityNumber,
+            @NotBlank @Size(max = 30)
+            @Pattern(regexp = FieldPatterns.PHONE,
+                    message = "手机号格式不正确：应为 11 位中国大陆手机号")
+            String phone) {
     }
 
     /** C-02 登录。 */

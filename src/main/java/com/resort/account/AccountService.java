@@ -7,6 +7,7 @@ import com.resort.shared.Guest;
 import com.resort.shared.GuestRepository;
 import com.resort.shared.Member;
 import com.resort.shared.MemberRepository;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,10 @@ public class AccountService {
     private final GuestRepository guests;
     private final MailSender mail;
     private final Clock clock;
+    /** 验证码有效期（契约：30 分钟）。 */
+    private static final long TOKEN_TTL_SECONDS = 1800;
+    /** 同一账号同一用途两次发码的最小间隔，防止被当成邮件轰炸入口。 */
+    private static final long RESEND_COOLDOWN_SECONDS = 60;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
 
@@ -49,13 +54,23 @@ public class AccountService {
     public void register(String address, String password) {
         String email = email(address);
         String hash = passwordHash(password);
-        if (members.existsByEmail(email)) throw new ApiException(ErrorCode.DUPLICATE_EMAIL);
+        if (members.existsByEmail(email)) throw duplicateEmail();
         var existing = find("email", email, true);
-        if (existing.isPresent() && existing.get().verified()) throw new ApiException(ErrorCode.DUPLICATE_EMAIL);
-        if (existing.isEmpty()) {
+        if (existing.isPresent()) {
+            Account account = existing.get();
+            if (account.verified()) throw duplicateEmail();
+            // 未核验的账号：只有知道原密码的人才允许重发验证码，**绝不覆盖密码**。
+            // 早期实现会无条件改写 password_hash，导致任何人只要提交同一邮箱就能把
+            // 尚未核验账号的密码换成自己的，等对方核验后即可接管（见 UPDATE 记录）。
+            if (!passwords.matches(password, account.hash())) throw duplicateEmail();
+            resendCode(account, "VERIFY");
+            return;
+        }
+        try {
             jdbc.update("INSERT INTO account (email, password_hash) VALUES (?, ?)", email, hash);
-        } else {
-            jdbc.update("UPDATE account SET password_hash = ? WHERE account_id = ?", hash, existing.get().id());
+        } catch (DuplicateKeyException e) {
+            // 并发注册同一邮箱时由唯一键兜底，返回同一个业务错误而不是 500
+            throw duplicateEmail();
         }
         sendCode(find("email", email, true).orElseThrow(), "VERIFY");
     }
@@ -99,14 +114,18 @@ public class AccountService {
                     email, member.getPasswordHash(), member.getGuestId()));
             account = find("email", email, true);
         }
-        account.filter(Account::verified).ifPresent(value -> sendCode(value, "RESET"));
+        // 未核验账号同样允许重置：否则「注册时密码打错、又没核验」的用户会被永久锁死
+        // （注册不再覆盖密码，reset 是唯一出路）。响应恒为 requested=true，不泄露账号状态。
+        account.ifPresent(value -> resendCode(value, "RESET"));
     }
 
     @Transactional
     public void reset(String address, String code, String password) {
         Account account = requireToken(address, code, "RESET");
         String hash = passwordHash(password);
-        jdbc.update("UPDATE account SET password_hash = ? WHERE account_id = ?", hash, account.id());
+        // 能收到重置验证码就证明邮箱在自己手里，因此一并置为已核验：
+        // 否则未核验账号重置完密码仍然登录不了，也没有别的途径再拿到 VERIFY 验证码。
+        jdbc.update("UPDATE account SET password_hash = ?, verified = TRUE WHERE account_id = ?", hash, account.id());
         if (account.memberId() != null) members.updatePassword(account.memberId(), hash);
     }
 
@@ -138,13 +157,41 @@ public class AccountService {
                         rs.getObject(5, Integer.class)), value).stream().findFirst();
     }
 
+    /**
+     * 重发验证码：同一账号同一用途 {@link #RESEND_COOLDOWN_SECONDS} 秒内只发一次。
+     * account_token 没有 created_at，用「过期时间 − TTL」倒推签发时间，避免为此改表结构。
+     */
+    private void resendCode(Account account, String purpose) {
+        if (issuedRecently(account.id(), purpose)) {
+            return;
+        }
+        sendCode(account, purpose);
+    }
+
+    private boolean issuedRecently(int accountId, String purpose) {
+        var rows = jdbc.queryForList(
+                "SELECT expires_at FROM account_token WHERE account_id = ? AND purpose = ?",
+                Timestamp.class, accountId, purpose);
+        if (rows.isEmpty()) {
+            return false;
+        }
+        Instant issuedAt = rows.get(0).toInstant().minusSeconds(TOKEN_TTL_SECONDS);
+        return issuedAt.isAfter(Instant.now(clock).minusSeconds(RESEND_COOLDOWN_SECONDS));
+    }
+
+    /** 重复注册统一回复：不区分「已核验 / 未核验」，只告诉对方下一步能做什么。 */
+    private static ApiException duplicateEmail() {
+        return new ApiException(ErrorCode.DUPLICATE_EMAIL,
+                "该邮箱已注册。若还没完成邮箱验证，请用原密码重新提交；忘记密码请使用重置密码。");
+    }
+
     private void sendCode(Account account, String purpose) {
         byte[] bytes = new byte[24];
         random.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         jdbc.update("DELETE FROM account_token WHERE account_id = ? AND purpose = ?", account.id(), purpose);
         jdbc.update("INSERT INTO account_token VALUES (?, ?, ?, ?)", account.id(), purpose,
-                digest(code), Timestamp.from(Instant.now(clock).plusSeconds(1800)));
+                digest(code), Timestamp.from(Instant.now(clock).plusSeconds(TOKEN_TTL_SECONDS)));
         boolean sent = mail.send(account.email(), purpose.equals("VERIFY") ? "Verify your Holiday Resort account"
                 : "Reset your Holiday Resort password", "Enter this code on Holiday Resort: " + code + "\nIt expires in 30 minutes.");
         if (!sent) throw new ApiException(ErrorCode.INTERNAL_ERROR);
