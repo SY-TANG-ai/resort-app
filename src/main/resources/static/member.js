@@ -24,7 +24,7 @@ window.ResortMember = (function () {
     };
     var fields = {
         email: '<label>Email <input name="email" type="email" autocomplete="username" maxlength="120" required></label>',
-        code: '<label>Email code <input name="code" autocomplete="one-time-code" maxlength="80" required></label>'
+        code: '<label>Email code <input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="Enter the 6-digit code from the email" required></label>'
     };
 
     function renderGuest(host, onLogin, mode, email, notice) {

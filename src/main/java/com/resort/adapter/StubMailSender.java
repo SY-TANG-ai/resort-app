@@ -2,7 +2,7 @@ package com.resort.adapter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Profile;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * dev / test 的发信实现（Owner：成员 3）：不连阿里云，把每封信写一行结构化日志，并留在内存发件箱里，
+ * 模拟发信实现（Owner：成员 3），resort.mail.mode = log 或没配置时启用（dev / test / demo 默认）：不连阿里云，把每封信写一行结构化日志，并留在内存发件箱里，
  * 避免消耗 DirectMail 的配额（2000 封总量、200 封/天）。
  *
  * 结果不是恒为 true，规则固定、可重复：
@@ -23,7 +23,7 @@ import java.util.List;
  * 方便本机演示时看到重置密码邮件里的临时密码；test 和 cloud 都不写正文。
  */
 @Service
-@Profile("!cloud")
+@ConditionalOnProperty(name = "resort.mail.mode", havingValue = "log", matchIfMissing = true)
 public class StubMailSender implements MailSender {
 
     private static final Logger log = LoggerFactory.getLogger(StubMailSender.class);

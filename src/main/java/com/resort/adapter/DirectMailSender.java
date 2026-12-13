@@ -3,7 +3,7 @@ package com.resort.adapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -30,7 +30,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * cloud 的发信实现：阿里云 DirectMail「SingleSendMail」接口（Owner：成员 3）。
+ * 真实发信实现：阿里云 DirectMail「SingleSendMail」接口（Owner：成员 3）。
+ *
+ * 什么时候启用：配置项 resort.mail.mode = directmail（cloud profile 默认如此；其他 profile 可用环境变量
+ * RESORT_MAIL_MODE=directmail 打开，不用切换整套 profile）。
  *
  * 只用 JDK 的 HttpClient 和 HMAC-SHA1，不加 Maven 依赖。请求格式按阿里云 RPC 风格：
  * 公共参数 + 业务参数按名字排序后签名，POST 表单提交到 https://dm.aliyuncs.com/。
@@ -43,11 +46,11 @@ import java.util.regex.Pattern;
  *     （DirectMail 免费额度 200 封/天、2000 封总量；总量计数只在内存，应用重启会清零，所以 total-limit 留了余量。）
  *  4. 不泄露：日志只写打码的收件人、标题、HTTP 状态和错误码，不写正文、AccessKey Secret 和签名。
  *
- * 需要的环境变量（见 application-cloud.yml 的 resort.mail.*）：
- * DIRECTMAIL_ACCESS_KEY_ID、DIRECTMAIL_ACCESS_SECRET、DIRECTMAIL_FROM（控制台里验证过的发信地址）。
+ * 需要的环境变量：DIRECTMAIL_ACCESS_KEY_ID、DIRECTMAIL_ACCESS_SECRET、DIRECTMAIL_FROM（控制台里验证过的发信地址）。
+ * cloud profile 通过 resort.mail.* 读取它们；其他 profile 没有配 resort.mail.* 时直接读这几个环境变量。
  */
 @Service
-@Profile("cloud")
+@ConditionalOnProperty(name = "resort.mail.mode", havingValue = "directmail")
 public class DirectMailSender implements MailSender {
 
     private static final Logger log = LoggerFactory.getLogger(DirectMailSender.class);
@@ -83,9 +86,9 @@ public class DirectMailSender implements MailSender {
 
     public DirectMailSender(
             @Value("${resort.mail.endpoint:https://dm.aliyuncs.com/}") String endpoint,
-            @Value("${resort.mail.access-key-id:}") String accessKeyId,
-            @Value("${resort.mail.access-secret:}") String accessSecret,
-            @Value("${resort.mail.from:}") String fromAddress,
+            @Value("${resort.mail.access-key-id:${DIRECTMAIL_ACCESS_KEY_ID:}}") String accessKeyId,
+            @Value("${resort.mail.access-secret:${DIRECTMAIL_ACCESS_SECRET:}}") String accessSecret,
+            @Value("${resort.mail.from:${DIRECTMAIL_FROM:}}") String fromAddress,
             @Value("${resort.mail.from-alias:Holiday Resort}") String fromAlias,
             @Value("${resort.mail.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${resort.mail.read-timeout-ms:5000}") int readTimeoutMs,
