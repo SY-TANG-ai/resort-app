@@ -521,8 +521,13 @@
         if (!url) return;
         var paymentUrl;
         try { paymentUrl = new URL(url); } catch (error) { return; }
-        if (paymentUrl.protocol !== 'https:'
-                || !(paymentUrl.hostname === 'alipay.com' || paymentUrl.hostname.endsWith('.alipay.com'))) return;
+        // 只允许跳转到支付宝域名，避免被后端返回的任意链接钓鱼。
+        // 沙箱网关是 openapi-sandbox.dl.alipaydev.com，与生产的 alipay.com 不是同一个域，
+        // 早期白名单只写 alipay.com，导致沙箱下付款链接被静默丢弃（点了没反应）。
+        var host = paymentUrl.hostname;
+        var alipayHost = host === 'alipay.com' || host.endsWith('.alipay.com')
+                || host === 'alipaydev.com' || host.endsWith('.alipaydev.com');
+        if (paymentUrl.protocol !== 'https:' || !alipayHost) return;
         var link = document.createElement('a');
         link.className = 'button';
         link.href = paymentUrl.href;
