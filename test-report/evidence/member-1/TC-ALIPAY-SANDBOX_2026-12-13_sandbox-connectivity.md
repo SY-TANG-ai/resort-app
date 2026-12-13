@@ -124,3 +124,20 @@ code=20000 sub_msg=系统异常 msg=Service Currently Unavailable
 - 沙箱密钥与生产网关**不通用**，网关不要指向 `openapi.alipay.com`
 - 每次运行用不同的 `out_trade_no`（本测试用时间戳派生）
 - 若出现 `20000`，等 30~60 秒再跑，不要连打
+
+## 7. 复跑记录（2026-12-14 00:38）
+
+同一套测试在 00:38 复跑时，沙箱对 `precreate` / `query` / `refund` 三个请求持续返回
+网关侧错误（HTTP 5xx / 超时），重试后按 BLOCKED 中止：
+
+```
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 3
+BUILD SUCCESS
+```
+
+其中 `pagePayIsAvailableInSandbox` 通过（该用例只做本地组包 + GET 收银台），
+其余 3 项为 BLOCKED。这与 00:35 那次全过并不矛盾——同一套密钥、同一套代码，
+差异只在沙箱侧可用性。
+
+**报告口径**：本节第 2 节的 4 项 PASS 以 2026-12-13 21:33 与 2026-12-14 00:35 两次
+成功执行为准；沙箱偶发不可用时按 BLOCKED 记录，不把跳过算成通过。
