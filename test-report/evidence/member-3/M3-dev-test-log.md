@@ -168,3 +168,49 @@ node test-report/evidence/member-3/admin-smoke.js test-report/evidence/member-3
 
 演示建议：在 seed 数据上，把 D-101 的 2026-12-01 改成「不可售」，可以看到二次确认流程（受影响订单 R20261118001）。
 提醒演示：调用 `POST /api/reminders/run`，body 为 `{"date":"2026-11-30"}`，会给 12-01 入住的 R20261118001 发提醒；dev 下邮件内容写在控制台日志里。
+
+---
+
+## 7. 2026-12-13 补充：真实邮件接通（分支 `feat/mail`，基于 main `bfd05e7`）
+
+### 7.1 做了什么
+
+1. **阿里云 DirectMail 开通**：发信域名 `mail.se-resort.bond`（SPF / DKIM / DMARC / MX 四条记录全部验证通过），发信地址 `noreply@mail.se-resort.bond`（触发邮件），专用 RAM 子账号只授予 `AliyunDirectMailFullAccess`。密钥只放在本机 `~/.resort-mail.env`（权限 600）和服务器环境变量里，不进 git。
+2. **发信实现改为按配置选择**：原来按 profile（只有 `cloud` 才真实发信），但组长部署的是 `demo`。改成看 `resort.mail.mode`：`directmail` → `DirectMailSender`，`log` 或不配置 → `StubMailSender`。服务器加环境变量 `RESORT_MAIL_MODE=directmail` 即可真实发信，不用改 yml、不用切 profile。值写错时两个实现都不启用，应用启动失败，而不是悄悄不发信。
+3. **邮件模板改为英文**：入住提醒、房态变更通知（`MailTemplates`），与组长的注册 / 找回密码邮件和网页统一。
+4. **验证码改为 6 位数字**（`AccountService`，组长名下，单独提交待确认）：原来是 32 个字符的随机串，用户很难输入。同时加了「同一验证码输错 5 次作废」，因为 6 位数字只有 100 万种组合，不限次数可被脚本试出。输错计数放在内存里：失败时事务回滚，写数据库的计数会被一起撤销。
+
+### 7.2 真实发信结果
+
+| 邮件 | 触发方式 | 阿里云返回 | 证据 |
+|---|---|---|---|
+| 注册验证码 | 网页注册（localhost demo + directmail） | 200 | `TC-DS-EXT-04_2026-12-13_VerifyCode.png` |
+| 找回密码验证码 | 网页忘记密码 | 200 | `TC-DS-EXT-04_2026-12-13_ResetCode.png` |
+| 入住提醒 | `DirectMailExternalTest#sendsRealReminder` | 200 | `TC-DS-EXT-04_2026-12-13_CheckInReminder.png` |
+| 房态变更通知 | `DirectMailExternalTest#sendsRealRoomChangeNotice` | 200 | `TC-DS-EXT-04_2026-12-13_RoomChangeNotice.png` |
+
+另外在本机 demo 上用真实订单 `R20261213001` 走过一遍：提醒任务（以 12-21 为「今天」）sent=1；管理员把 D-201 的 12-22 改为不可售，第一次只返回受影响订单、不写库，确认后 notified=1。
+
+**原 D8（DirectMail 外部测试 BLOCKED）已关闭**，`not-executed-tests.csv` 中对应行已删除。
+
+### 7.3 开通过程中遇到的问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 发信域名一直验证不过 | 控制台里填成了 `mail.resort.bond`，而购买的域名是 `se-resort.bond` | 删除后重建为 `mail.se-resort.bond` |
+| 公网查询域名返回 NXDOMAIN | 新域名处于 `clientHold`（实名审核未完成） | 实名通过后自动解除 |
+| 第一次真实发信 `400 Forbidden` | RAM 子账号没有授予 DirectMail 权限 | 添加 `AliyunDirectMailFullAccess` 后 200 |
+| 用户在网页注册收不到验证码 | 访问的是云服务器（仍是旧代码 + 模拟邮件）而不是本机 | 本机测试统一用 `localhost:8081` |
+
+### 7.4 测试
+
+`mvn clean test`（不配置 DirectMail 密钥时）：**249 个，243 通过、4 失败、2 跳过**。跳过的是 2 个 `@Tag("external")` 真实发信测试；配置密钥后单独运行，2/2 通过。新增 `MailSenderSelectionTest`（4）、`MailTemplatesTest`（2）、`VerificationCodeTest`（2），全部通过。
+
+4 个失败都在组长的 `CustomerSystemTest`，原因是测试里写死了 2026-12-10 ~ 12-12 的日期，到 12-12 后变成「过去的日期」被系统拒绝，与本次改动无关（在未修改的 main 上同样失败）。
+
+### 7.5 交给成员 2 的事项
+
+- 服务器环境变量：`RESORT_MAIL_MODE=directmail`、`DIRECTMAIL_ACCESS_KEY_ID`、`DIRECTMAIL_ACCESS_SECRET`、`DIRECTMAIL_FROM=noreply@mail.se-resort.bond`，密钥私下提供。
+- 开启真实发信后，注册必须收到验证码，demo 里 `@example.test` 的假邮箱收不到，演示请用真实邮箱注册。
+- `CustomerSystemTest` 的写死日期需要改为相对日期。
+- `UPDATE-LOG.md` 没有提交到仓库。
