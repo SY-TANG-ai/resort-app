@@ -410,4 +410,20 @@ class MemberServiceTest {
         verify(memberRepository).activate(MEMBER_ID, TODAY.plusDays(MembershipPlan.YEAR.days()));
         assertEquals(TODAY.plusDays(365), paid.member().getExpiryDate());
     }
+
+    @Test
+    @DisplayName("安全：网关说已付但金额不符时，不得判定为已付")
+    void confirmRejectsPaidResultWithMismatchedAmount() {
+        when(memberRepository.findById(MEMBER_ID)).thenReturn(Optional.of(member(Member.STATUS_NONE, null)));
+        var pending = new PaymentRepository.PaymentRecord(11, null, MEMBER_ID, 100, "Alipay", false);
+        when(paymentRepository.findPendingMemberPayment(MEMBER_ID)).thenReturn(Optional.of(pending));
+        // 网关说已付，但金额是 10 元（应付 100 元）——典型的 out_trade_no 复用
+        when(paymentGateway.query(11)).thenReturn(Map.of("processed", true, "amount", "10.00"));
+
+        MemberService.MembershipPurchase result = service.confirmMembership(MEMBER_ID);
+
+        assertFalse(result.processed(), "金额不符不得开通会员");
+        verify(paymentRepository, never()).markProcessed(11);
+        verify(memberRepository, never()).activate(anyInt(), any());
+    }
 }

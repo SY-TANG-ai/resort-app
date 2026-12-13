@@ -239,7 +239,7 @@ public class MemberService {
                         "没有待支付的会员费记录"));
         boolean paid;
         try {
-            paid = gatewayConfirmedPaid(paymentGateway.query(pending.paymentId()));
+            paid = gatewayConfirmedPaid(paymentGateway.query(pending.paymentId()), pending.amount());
         } catch (RuntimeException e) {
             paid = false;   // 网关查不到 / 超时：按未付款处理，让前端继续轮询
         }
@@ -315,7 +315,7 @@ public class MemberService {
         if (payUrl != null) {
             return new PaymentStart(paymentId, amount, false, payUrl);
         }
-        if (gatewayConfirmedPaid(paymentGateway.query(paymentId))) {
+        if (gatewayConfirmedPaid(paymentGateway.query(paymentId), amount)) {
             paymentRepository.markProcessed(paymentId);
             log.info("membership payment processed: guestId={} paymentId={} amount={}", memberId, paymentId, amount);
             return new PaymentStart(paymentId, amount, true, null);
@@ -332,8 +332,27 @@ public class MemberService {
     }
 
     /** 网关主动查询的返回里 processed=true 表示已付；Stub 与支付宝 adapter 返回同形状的 Map。 */
-    private static boolean gatewayConfirmedPaid(Object queryResult) {
-        return queryResult instanceof Map<?, ?> result && Boolean.TRUE.equals(result.get("processed"));
+    /**
+     * 网关确认已付，**并且金额与本站应付一致**。
+     *
+     * 为什么必须校验金额：out_trade_no 由 paymentId 派生，而 paymentId 可能被复用
+     * （业务事务回滚会释放自增号）。2026-12-14 实测：一笔 100 元会员费的交易占用了
+     * c2-21，订房 1960 元又拿到同一个号，只判 processed 就会把订房误标成已付。
+     * 网关返回里带 total_amount 时一并比对，金额对不上按未付处理。
+     */
+    private static boolean gatewayConfirmedPaid(Object queryResult, int expectedAmount) {
+        if (!(queryResult instanceof Map<?, ?> result) || !Boolean.TRUE.equals(result.get("processed"))) {
+            return false;
+        }
+        Object gatewayAmount = result.get("amount");
+        if (gatewayAmount == null) {
+            return true;   // Stub 等实现不带金额，保持原有行为
+        }
+        try {
+            return Math.abs(Double.parseDouble(String.valueOf(gatewayAmount)) - expectedAmount) < 0.01;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /**
