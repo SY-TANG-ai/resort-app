@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -57,9 +58,12 @@ class CustomerSystemTest {
     @Autowired
     private com.resort.shared.BookingNumberProtection bookingNumbers;
 
-    private static final String N10 = "2026-12-10";
-    private static final String N11 = "2026-12-11";
-    private static final String N12 = "2026-12-12";
+    // 日期一律相对「今天」：写死具体日期会在那天过去后被「禁止历史日期下单」的规则打回 400，
+    // 2026-12-10~13 就是这样让本类在 12-13 之后一直红的。fixture 里用 DATEADD 保持一致。
+    private static final String N10 = LocalDate.now().plusDays(1).toString();
+    private static final String N11 = LocalDate.now().plusDays(2).toString();
+    private static final String N12 = LocalDate.now().plusDays(3).toString();
+    private static final String N13 = LocalDate.now().plusDays(4).toString();
 
     @Autowired
     private TestRestTemplate rest;
@@ -141,11 +145,11 @@ class CustomerSystemTest {
         try {
             Callable<ResponseEntity<Map>> first = () -> {
                 start.await(5, TimeUnit.SECONDS);
-                return post("/api/bookings", booking("ID-RACE-A", "Suite", N12, "2026-12-13"));
+                return post("/api/bookings", booking("ID-RACE-A", "Suite", N12, N13));
             };
             Callable<ResponseEntity<Map>> second = () -> {
                 start.await(5, TimeUnit.SECONDS);
-                return post("/api/bookings", booking("ID-RACE-B", "Suite", N12, "2026-12-13"));
+                return post("/api/bookings", booking("ID-RACE-B", "Suite", N12, N13));
             };
             Future<ResponseEntity<Map>> f1 = pool.submit(first);
             Future<ResponseEntity<Map>> f2 = pool.submit(second);
@@ -158,7 +162,7 @@ class CustomerSystemTest {
             Map loser = bodies.stream().filter(b -> !Boolean.TRUE.equals(b.get("ok"))).findFirst().orElseThrow();
             assertEquals("ROOM_UNAVAILABLE", ((Map) loser.get("error")).get("code"));
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM booking_night "
-                    + "WHERE room_id = 902 AND stay_date = DATE '2026-12-12'", Integer.class).intValue());
+                    + "WHERE room_id = 902 AND stay_date = DATEADD('DAY', 3, CURRENT_DATE)", Integer.class).intValue());
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM booking", Integer.class).intValue(),
                     "失败的一单不能留下 booking 行（无半成品订单）");
         } finally {

@@ -99,6 +99,19 @@ public class PaymentRepository {
                 .stream().findFirst();
     }
 
+    /**
+     * 会员费 / 续费的未支付行，最近一条。
+     *
+     * 用途：真实支付宝下 pay() 只返回二维码，付款是异步的 —— 用户重新发起或前端来确认时，
+     * 必须复用同一条 pending 记录，否则每点一次「支付」就多一行 payment，
+     * 且回调里的 paymentId 会对不上。与订房的 findByBookingIdAndProcessed 对称。
+     */
+    public Optional<PaymentRecord> findPendingMemberPayment(int memberId) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payment WHERE member_id = ? AND is_processed = 0 "
+                        + "ORDER BY payment_id DESC LIMIT 1", MAPPER, memberId)
+                .stream().findFirst();
+    }
+
     public boolean hasProcessedPayment(int bookingId) {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM payment WHERE booking_id = ? AND is_processed = 1", Integer.class, bookingId);

@@ -146,17 +146,52 @@ window.ResortMember = (function () {
             try {
                 var response = await api.request('POST', '/api/account/' + (renewing ? 'renew' : 'membership'),
                     { method: 'Alipay', amount: amount, plan: plan });
-                if (api.isOk(response)) {
-                    current = response.data;
-                    if (host.isConnected) renderMember(host, onLogin, plan, 'Payment received. Membership updated.');
-                } else {
+                if (!api.isOk(response)) {
                     message.textContent = api.errorText(response);
+                    return;
+                }
+                var data = response.data;
+                if (data.processed !== false) {
+                    current = data;
+                    if (host.isConnected) renderMember(host, onLogin, plan, 'Payment received. Membership updated.');
+                    return;
+                }
+                // 真实支付宝：服务端只创建了交易，付款要用户自己去收银台完成
+                if (data.paymentUrl) {
+                    message.textContent = 'Opening Alipay. Finish the payment, then return to this page…';
+                    window.open(data.paymentUrl, '_blank', 'noopener');
+                } else {
+                    message.textContent = 'Payment is pending. Check again in a moment…';
+                }
+                var confirmed = await waitForPayment();
+                if (!host.isConnected) return;
+                if (confirmed) {
+                    current = confirmed;
+                    renderMember(host, onLogin, plan, 'Payment received. Membership updated.');
+                } else {
+                    message.textContent = 'Still waiting for the payment. '
+                        + 'If you have paid, click Pay again to check the status.';
                 }
             } finally {
                 pay.disabled = false;
                 back.disabled = false;
             }
         };
+    }
+
+    /**
+     * 轮询 /api/account/membership/confirm，直到网关确认已付或超时。
+     * 返回最终的账号数据（active 为真），超时返回 null。
+     */
+    async function waitForPayment() {
+        for (var attempt = 0; attempt < 20; attempt += 1) {
+            await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+            var response = await api.request('POST', '/api/account/membership/confirm', {});
+            if (api.isOk(response) && response.data && response.data.processed !== false) {
+                return response.data;
+            }
+        }
+        return null;
     }
 
     async function renderMemberCentre(host, onLogin) {

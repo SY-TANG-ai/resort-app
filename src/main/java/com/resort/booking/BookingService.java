@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Optional;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -400,17 +401,46 @@ public class BookingService {
         // 真正的自增主键在插入后由数据库分配。
         PaymentCheck.verify(0, booking.getBookingId(), request.amount(), request.method());
 
-        int paymentId = paymentRepository.findByBookingIdAndProcessed(booking.getBookingId(), false)
-                .map(PaymentRecord::paymentId)
+        // 已有未支付记录时先查一次：用户付款后再次调用本端点，就是「确认到账」的时机。
+        // 不先查而直接再出码，会让订单永远停在未支付（沙箱/生产没有公网回调时尤其明显）。
+        Optional<Integer> pendingPaymentId = paymentRepository
+                .findByBookingIdAndProcessed(booking.getBookingId(), false)
+                .map(PaymentRecord::paymentId);
+        if (pendingPaymentId.isPresent() && gatewayConfirmsPaid(pendingPaymentId.get(), amount)) {
+            paymentRepository.markProcessed(pendingPaymentId.get());
+            return row("paymentId", pendingPaymentId.get(), "processed", true, "amount", amount);
+        }
+
+        int paymentId = pendingPaymentId
                 .orElseGet(() -> paymentRepository.insertPendingBookingPayment(booking.getBookingId(), amount, request.method()));
         Object initiation = paymentGateway.pay(Map.of("paymentId", paymentId, "bookingNo", booking.getBookingNumber(),
                 "amount", request.amount(), "method", request.method()));
-        if (initiation instanceof Map<?, ?> gateway && gateway.get("qrCode") instanceof String url && !url.isBlank()) {
-            return row("paymentId", paymentId, "processed", false, "amount", amount, "paymentUrl", url);
+        // page.pay 给 paymentUrl，precreate 给 qrCode：两者都是「待付款入口」，交给前端展示
+        String payUrl = null;
+        if (initiation instanceof Map<?, ?> gateway) {
+            Object candidate = gateway.get("paymentUrl");
+            if (!(candidate instanceof String)) {
+                candidate = gateway.get("qrCode");
+            }
+            if (candidate instanceof String text && !text.isBlank()) {
+                payUrl = text;
+            }
         }
-        boolean paid = gatewayConfirmedPaid(paymentGateway.query(paymentId));
+        if (payUrl != null) {
+            return row("paymentId", paymentId, "processed", false, "amount", amount, "paymentUrl", payUrl);
+        }
+        boolean paid = gatewayConfirmedPaid(paymentGateway.query(paymentId), amount);
         if (paid) paymentRepository.markProcessed(paymentId);
         return row("paymentId", paymentId, "processed", paid, "amount", amount);
+    }
+
+    /** 网关查询确认已付；查不到/超时一律当未付，不让查询异常把支付请求打成 500。 */
+    private boolean gatewayConfirmsPaid(int paymentId, int expectedAmount) {
+        try {
+            return gatewayConfirmedPaid(paymentGateway.query(paymentId), expectedAmount);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ C-15 查询
@@ -447,7 +477,7 @@ public class BookingService {
         } catch (RuntimeException e) {
             return "failure";     // 网关查不到 / 超时：让支付宝重试，不能假装收下
         }
-        if (!gatewayConfirmedPaid(queried)) {
+        if (!gatewayConfirmedPaid(queried, record.amount())) {
             return "failure";     // 网关未确认已付：不写状态，让支付宝重试
         }
         if (!record.processed()) {     // 幂等：已 processed 的不重复写
@@ -496,20 +526,32 @@ public class BookingService {
     }
 
     /** out_trade_no 里放的是本站 payment_id（契约 §4.1 C-21）；解析不出就当验签后仍不可用。 */
+    /** 回调里的 out_trade_no → paymentId；格式见 {@link com.resort.shared.OutTradeNo}。 */
     private static Integer parsePaymentId(String outTradeNo) {
-        if (outTradeNo == null || outTradeNo.isBlank()) {
-            return null;
-        }
-        try {
-            return Integer.valueOf(outTradeNo.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return com.resort.shared.OutTradeNo.parse(outTradeNo);
     }
 
     /** 网关主动查询的返回里 processed=true 表示已付；Stub 与支付宝 adapter 返回同形状的 Map。 */
-    private static boolean gatewayConfirmedPaid(Object queryResult) {
-        return queryResult instanceof Map<?, ?> result && Boolean.TRUE.equals(result.get("processed"));
+    /**
+     * 网关确认已付，**并且金额与本站应付一致**。
+     *
+     * out_trade_no 由 paymentId 派生，而 paymentId 可能被复用（业务事务回滚会释放自增号）。
+     * 2026-12-14 实测：100 元会员费交易占用 c2-21 后，1960 元订房又拿到同一个号，
+     * 只判 processed 就会把订房误标成已付。网关返回 total_amount 时一并比对。
+     */
+    private static boolean gatewayConfirmedPaid(Object queryResult, int expectedAmount) {
+        if (!(queryResult instanceof Map<?, ?> result) || !Boolean.TRUE.equals(result.get("processed"))) {
+            return false;
+        }
+        Object gatewayAmount = result.get("amount");
+        if (gatewayAmount == null) {
+            return true;   // Stub 等实现不带金额，保持原有行为
+        }
+        try {
+            return Math.abs(Double.parseDouble(String.valueOf(gatewayAmount)) - expectedAmount) < 0.01;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private BookingStatus parseStatus(String status) {

@@ -1,8 +1,10 @@
 package com.resort.booking;
 
+import com.resort.shared.FieldPatterns;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -26,8 +28,14 @@ public final class BookingDtos {
      */
     public record CreateBookingRequest(
             @NotBlank @Size(max = 80) String name,
-            @NotBlank @Size(max = 40) String identityNumber,
-            @NotBlank @Size(max = 30) String phone,
+            @NotBlank @Size(max = 40)
+            @Pattern(regexp = FieldPatterns.IDENTITY_NUMBER,
+                    message = "证件号格式不正确：只能是 4-40 位字母、数字或连字符")
+            String identityNumber,
+            @NotBlank @Size(max = 30)
+            @Pattern(regexp = FieldPatterns.PHONE,
+                    message = "手机号格式不正确：应为 11 位中国大陆手机号")
+            String phone,
             @NotBlank @Size(max = 120) String email,
             @Size(max = 40) String roomType,
             @NotNull LocalDate checkIn,
